@@ -1,3 +1,6 @@
+// Command backend runs the Lattice API server: it loads .env, connects
+// the database, serves the router on :8080, and shuts down gracefully on
+// SIGINT/SIGTERM.
 package main
 
 import (

@@ -1,3 +1,5 @@
+// Package store owns the database: the process-wide connection pool,
+// schema bootstrap, and helpers for interpreting PostgreSQL errors.
 package store
 
 import (
@@ -9,8 +11,13 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// DB is the process-wide connection pool. It stays nil until
+// ConnectDatabase succeeds; every repository call assumes it is ready.
 var DB *pgxpool.Pool
 
+// ConnectDatabase builds the pool from the DB_URL environment variable.
+// It returns an error when DB_URL is unset or malformed. It does not
+// contact the server, so an unreachable database surfaces on first query.
 func ConnectDatabase() error {
 	var err error
 
@@ -32,6 +39,8 @@ func ConnectDatabase() error {
 	return nil
 }
 
+// CreateTables creates the users and refresh_tokens tables when they do
+// not exist yet. It must run after ConnectDatabase.
 func CreateTables() error {
 
 	_, err := DB.Exec(

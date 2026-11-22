@@ -1,3 +1,6 @@
+// Package repository is the database access layer of Lattice: every SQL
+// statement lives here, behind small functions that report failures as
+// sentinel errors.
 package repository
 
 import (
@@ -9,8 +12,13 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// ErrUserAlreadyExists is returned by InsertNewUser when the username is
+// already taken.
 var ErrUserAlreadyExists = errors.New("repository: username already taken")
 
+// InsertNewUser stores a new account with an already-hashed password. It
+// returns ErrUserAlreadyExists when the username collides with an
+// existing account.
 func InsertNewUser(
 	ctx context.Context,
 	name string,
@@ -39,14 +47,25 @@ func InsertNewUser(
 	return nil
 }
 
+// User is the credential record of an account, used by the login flow
+// only.
 type User struct {
-	UserID     int64
-	Username   string
+	// UserID is the database id of the account.
+	UserID int64
+	// Username is the login name of the account.
+	Username string
+	// PasswordDB is the stored bcrypt hash; it is never a plain-text
+	// password.
 	PasswordDB string
 }
 
+// ErrUserNotFound is returned when no account matches the lookup.
 var ErrUserNotFound = errors.New("repository: user not found")
 
+// GetUserWithUsername fetches the credential record of the account with
+// the given username. It returns ErrUserNotFound when the username is
+// unknown. The password hash travels here on purpose: this function is
+// the login path.
 func GetUserWithUsername(
 	ctx context.Context,
 	username string,
@@ -80,6 +99,8 @@ func GetUserWithUsername(
 	return user, err
 }
 
+// InsertRefreshToken stores the SHA-256 hash of a refresh token with the
+// given owner and expiry.
 func InsertRefreshToken(
 	ctx context.Context,
 	userID int64,
@@ -104,6 +125,8 @@ func InsertRefreshToken(
 	return nil
 }
 
+// ErrRefreshTokenNotFound is returned by ConsumeRefreshToken when the
+// token is unknown, already consumed, or belongs to a deleted account.
 var ErrRefreshTokenNotFound = errors.New("repository: refresh token not found")
 
 // ConsumeRefreshToken atomically deletes the given refresh token row and

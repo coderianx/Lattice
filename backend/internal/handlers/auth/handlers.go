@@ -1,3 +1,5 @@
+// Package auth implements the authentication endpoints of the Lattice
+// API: registration, login, and refresh-token rotation.
 package auth
 
 import (
@@ -10,6 +12,9 @@ import (
 	"github.com/coderianx/Lattice/backend/internal/repository"
 )
 
+// RegisterHandler creates a new account from the JSON request body. It
+// answers 201 on success, 400 for malformed JSON or invalid fields, 409
+// when the username is already taken, and 500 on internal failure.
 func RegisterHandler(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -88,6 +93,10 @@ func RegisterHandler(
 	})
 }
 
+// LoginHandler exchanges username and password for a new access and
+// refresh token pair. Unknown users and wrong passwords both answer the
+// same 401 invalid_credentials, so a failed login never reveals which
+// field was wrong.
 func LoginHandler(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -207,6 +216,9 @@ func LoginHandler(
 	})
 }
 
+// RefreshHandler rotates the presented refresh token for a new access and
+// refresh pair. Refresh tokens are single-use: presenting one a second
+// time answers 401 invalid_refresh_token.
 func RefreshHandler(
 	w http.ResponseWriter,
 	r *http.Request,

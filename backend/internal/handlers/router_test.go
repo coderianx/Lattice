@@ -13,23 +13,57 @@ import (
 
 // The unauthorized path through the real router needs no database: the
 // Auth middleware rejects requests before any handler touches store.DB.
-func TestUsersMe_Unauthorized(t *testing.T) {
+func TestProtectedRoutes_Unauthorized(t *testing.T) {
 	// t.Setenv keeps this test sequential: it mutates process environment.
 	t.Setenv("JWT_SECRET", "router-test-secret")
 
 	tests := []struct {
 		name        string
+		method      string
+		target      string
 		authHeader  string
 		wantErrCode string
 	}{
-		{"missing Authorization header", "", "invalid_token"},
-		{"non-Bearer scheme", "Token abc.def.ghi", "invalid_token"},
-		{"garbage token", "Bearer not-a-jwt", "invalid_token"},
+		{
+			name:        "missing Authorization header on users/me",
+			method:      http.MethodGet,
+			target:      "/api/v1/users/me",
+			authHeader:  "",
+			wantErrCode: "invalid_token",
+		},
+		{
+			name:        "non-Bearer scheme on users/me",
+			method:      http.MethodGet,
+			target:      "/api/v1/users/me",
+			authHeader:  "Token abc.def.ghi",
+			wantErrCode: "invalid_token",
+		},
+		{
+			name:        "missing Authorization header on post creation",
+			method:      http.MethodPost,
+			target:      "/api/v1/posts",
+			authHeader:  "",
+			wantErrCode: "invalid_token",
+		},
+		{
+			name:        "garbage token on post creation",
+			method:      http.MethodPost,
+			target:      "/api/v1/posts",
+			authHeader:  "Bearer not-a-jwt",
+			wantErrCode: "invalid_token",
+		},
+		{
+			name:        "missing Authorization header on post deletion",
+			method:      http.MethodDelete,
+			target:      "/api/v1/posts/1",
+			authHeader:  "",
+			wantErrCode: "invalid_token",
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/api/v1/users/me", nil)
+			req := httptest.NewRequest(tt.method, tt.target, nil)
 
 			if tt.authHeader != "" {
 				req.Header.Set("Authorization", tt.authHeader)

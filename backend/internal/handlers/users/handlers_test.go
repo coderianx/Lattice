@@ -1,15 +1,173 @@
 package users
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
+	"github.com/coderianx/Lattice/backend/internal/middlewares"
+	"github.com/coderianx/Lattice/backend/internal/models"
+	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// These tests hold the DB-free contract of the user handlers: token,
+// form and content-type failures are rejected before any repository or
+// ImageKit call, so no database and no network are needed.
+
+func withTestClaims(r *http.Request) *http.Request {
+	return r.WithContext(middlewares.WithClaims(r.Context(), &models.Claims{
+		UserID:   42,
+		Username: "ada",
+	}))
+}
+
+func pngFixture() []byte {
+	return []byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x00}
+}
+
+func multipartBody(t *testing.T, content []byte) (*bytes.Buffer, string) {
+	t.Helper()
+
+	var buf bytes.Buffer
+
+	writer := multipart.NewWriter(&buf)
+
+	part, err := writer.CreateFormFile(avatarFileField, "avatar.png")
+
+	require.NoError(t, err)
+
+	_, err = part.Write(content)
+
+	require.NoError(t, err)
+
+	require.NoError(t, writer.Close())
+
+	return &buf, writer.FormDataContentType()
+}
+
+func assertErrorResponse(
+	t *testing.T,
+	rec *httptest.ResponseRecorder,
+	wantStatus int,
+	wantCode string,
+) {
+	t.Helper()
+
+	assert.Equal(t, wantStatus, rec.Code)
+	assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
+
+	var body map[string]any
+
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	assert.Equal(t, map[string]any{"error": wantCode}, body)
+}
+
+func TestUploadProfileHandler(t *testing.T) {
+	newUpload := func(t *testing.T, content []byte) *http.Request {
+		t.Helper()
+
+		buf, contentType := multipartBody(t, content)
+
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/users/me/avatar", buf)
+		req.Header.Set("Content-Type", contentType)
+
+		return withTestClaims(req)
+	}
+
+	t.Run("non-multipart body is rejected", func(t *testing.T) {
+		t.Parallel()
+
+		req := withTestClaims(
+			httptest.NewRequest(
+				http.MethodPost,
+				"/api/v1/users/me/avatar",
+				bytes.NewReader([]byte("{not a form}")),
+			),
+		)
+
+		rec := httptest.NewRecorder()
+
+		UploadProfileHandler(rec, req)
+
+		assertErrorResponse(t, rec, 400, "invalid_file")
+	})
+
+	t.Run("text file is not an image", func(t *testing.T) {
+		t.Parallel()
+
+		req := newUpload(t, []byte("definitely not an image"))
+
+		rec := httptest.NewRecorder()
+
+		UploadProfileHandler(rec, req)
+
+		assertErrorResponse(t, rec, 400, "unsupported_media_type")
+	})
+
+	t.Run("body above the limit reports file_too_large", func(t *testing.T) {
+		t.Parallel()
+
+		big := append(pngFixture(), make([]byte, maxAvatarBytes)...)
+
+		req := newUpload(t, big)
+
+		rec := httptest.NewRecorder()
+
+		UploadProfileHandler(rec, req)
+
+		assertErrorResponse(t, rec, 400, "file_too_large")
+	})
+
+	t.Run("missing ImageKit key fails closed with 500", func(t *testing.T) {
+		// t.Setenv keeps this subtest sequential: it mutates the process
+		// environment.
+		t.Setenv("IMAGE_KIT_SECRET_KEY", "")
+
+		req := newUpload(t, pngFixture())
+
+		rec := httptest.NewRecorder()
+
+		UploadProfileHandler(rec, req)
+
+		assertErrorResponse(t, rec, 500, "internal_error")
+	})
+}
+
+func TestGetUserHandler(t *testing.T) {
+	t.Parallel()
+
+	// A minimal mux so chi.URLParam actually extracts the {username} value.
+	mux := chi.NewMux()
+	mux.Get("/api/v1/users/{username}", GetUserHandler)
+
+	t.Run("no token", func(t *testing.T) {
+		t.Parallel()
+
+		rec := httptest.NewRecorder()
+
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/users/ada", nil))
+
+		assertErrorResponse(t, rec, 401, "invalid_token")
+	})
+
+	t.Run("username that cannot be valid", func(t *testing.T) {
+		t.Parallel()
+
+		req := withTestClaims(httptest.NewRequest(http.MethodGet, "/api/v1/users/ab", nil))
+
+		rec := httptest.NewRecorder()
+
+		mux.ServeHTTP(rec, req)
+
+		assertErrorResponse(t, rec, 400, "invalid_username")
+	})
+}
 
 func TestWriteUploadError(t *testing.T) {
 	t.Parallel()
@@ -39,13 +197,7 @@ func TestWriteUploadError(t *testing.T) {
 
 			writeUploadError(rec, tt.err)
 
-			assert.Equal(t, 400, rec.Code)
-			assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
-
-			var body map[string]any
-
-			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
-			assert.Equal(t, tt.wantErrCode, body["error"])
+			assertErrorResponse(t, rec, 400, tt.wantErrCode)
 		})
 	}
 }
@@ -105,6 +257,50 @@ func TestIsAllowedImage(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, tt.allow, isAllowedImage(tt.data))
+		})
+	}
+}
+
+func TestIsWebp(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		data []byte
+		want bool
+	}{
+		{
+			name: "full 12-byte signature",
+			data: []byte("RIFF\x00\x00\x00\x00WEBP"),
+			want: true,
+		},
+		{
+			name: "signature with trailing container bytes",
+			data: append([]byte("RIFF\x00\x00\x00\x00WEBP"), make([]byte, 8)...),
+			want: true,
+		},
+		{
+			name: "truncated below 12 bytes",
+			data: []byte("RIFF\x00\x00\x00"),
+			want: false,
+		},
+		{
+			name: "RIFF container holding something else",
+			data: []byte("RIFF\x00\x00\x00\x00WAVE"),
+			want: false,
+		},
+		{
+			name: "not a RIFF container",
+			data: []byte("JUNKJUNKJUNKJUNK"),
+			want: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tt.want, isWebp(tt.data))
 		})
 	}
 }

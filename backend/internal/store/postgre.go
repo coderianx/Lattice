@@ -39,8 +39,8 @@ func ConnectDatabase() error {
 	return nil
 }
 
-// CreateTables creates the users and refresh_tokens tables when they do
-// not exist yet. It must run after ConnectDatabase.
+// CreateTables creates the users, refresh_tokens and posts tables when
+// they do not exist yet. It must run after ConnectDatabase.
 func CreateTables() error {
 
 	_, err := DB.Exec(
@@ -77,6 +77,23 @@ func CreateTables() error {
 
 	if err != nil {
 		return fmt.Errorf("store: create 'refresh_tokens' table error: %w", err)
+	}
+
+	_, err = DB.Exec(
+		context.Background(),
+		`
+		CREATE TABLE IF NOT EXISTS posts(
+			id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+			user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			content TEXT NOT NULL,
+			tags TEXT[],
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+		);
+		`,
+	)
+
+	if err != nil {
+		return fmt.Errorf("store: create 'posts' table error: %w", err)
 	}
 
 	return nil

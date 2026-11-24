@@ -176,3 +176,21 @@ func TestClaimsFromContext(t *testing.T) {
 	assert.False(t, ok)
 	assert.Nil(t, claims)
 }
+
+func TestWithClaims(t *testing.T) {
+	t.Parallel()
+
+	want := &models.Claims{UserID: 42, Username: "ada"}
+
+	ctx := middlewares.WithClaims(context.Background(), want)
+
+	got, ok := middlewares.ClaimsFromContext(ctx)
+
+	assert.True(t, ok)
+	assert.Same(t, want, got)
+
+	// The original context must stay untouched.
+	_, ok = middlewares.ClaimsFromContext(context.Background())
+
+	assert.False(t, ok)
+}

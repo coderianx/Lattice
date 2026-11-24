@@ -83,6 +83,13 @@ func ClaimsFromContext(ctx context.Context) (*models.Claims, bool) {
 	return claims, ok
 }
 
+// WithClaims returns a copy of ctx carrying claims, exactly as the Auth
+// middleware does after verifying a token. Production code does not need
+// it; it exists so tests can exercise protected handlers directly.
+func WithClaims(ctx context.Context, claims *models.Claims) context.Context {
+	return context.WithValue(ctx, claimsKey, claims)
+}
+
 func writeAuthError(w http.ResponseWriter, status int, code string) {
 	w.Header().Set("Content-Type", "application/json")
 

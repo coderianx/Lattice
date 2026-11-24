@@ -1,77 +1,91 @@
 # Lattice
 
-Go ile geliştirilen, ilk aşamada kimlik doğrulama altyapısını sunan; zamanla geliştirilerek **ölçeklenebilir, devasa bir sosyal medya sistemi** olmayı hedefleyen backend projesi.
+A Go backend that starts as an authentication service and is built to grow into a **massive, scalable social media platform**.
 
-> **Vizyon:** Tek bir auth servisinden başlayıp — kullanıcı profilleri, sosyal graf, içerik akışı (feed), bildirimler, gerçek zamanlı mesajlaşma — yatay ölçeklenebilir bir sosyal platforma dönüşmek. Kimlik doğrulama, bu yolculuğun ilk ve en kritik taşı.
+> **Vision:** begin with a single auth service — then user profiles, a social graph, content feeds, notifications and real-time messaging — and evolve into a horizontally scalable social platform. Authentication is the first and most critical stone of that road.
 
-## Teknoloji Yığını
+## Tech Stack
 
-| Bileşen | Seçim |
-|---------|-------|
-| Dil | Go 1.27 |
+| Component | Choice |
+|-----------|--------|
+| Language | Go 1.27 |
 | Router | [chi v5](https://github.com/go-chi/chi) |
-| Veritabanı | PostgreSQL + [pgx v5](https://github.com/jackc/pgx) |
-| Kimlik doğrulama | [golang-jwt v5](https://github.com/golang-jwt/jwt) (access token), bcrypt (şifre hash) |
-| Testler | testify + standart kütüphane — birim, integration, fuzz |
+| Database | PostgreSQL + [pgx v5](https://github.com/jackc/pgx) |
+| Authentication | [golang-jwt v5](https://github.com/golang-jwt/jwt) (access tokens), bcrypt (password hashing) |
+| Media | ImageKit.io REST API (avatar uploads) |
+| Testing | testify + standard library — unit, integration, fuzz |
 
-## Mimari
+## Architecture
 
 ```
 Lattice/
 ├── backend/
-│   ├── main.go              # başlangıç: .env yükleme, DB bağlantısı, HTTP sunucusu
+│   ├── main.go              # entrypoint: .env loading, DB connection, HTTP server
 │   └── internal/
-│       ├── handlers/        # HTTP katmanı — auth handler'ları ve router
-│       ├── models/          # istek tipleri ve JWT claim'leri (tel formatı test'li)
-│       ├── repository/       # veritabanı erişim katmanı — SQL burada yaşar
-│       └── store/           # bağlantı havuzu, şema yönetimi, SQLSTATE yardımcıları
+│       ├── handlers/        # HTTP layer — auth, users and posts handlers + the router
+│       ├── media/           # ImageKit.io client — avatar uploads and deletions
+│       ├── middlewares/     # Bearer-token authentication middleware
+│       ├── models/          # request types and JWT claims (wire contracts are tested)
+│       ├── repository/      # database access layer — all SQL lives here
+│       └── store/           # connection pool, schema bootstrap, SQLSTATE helpers
 ├── LICENSE
 └── go.mod
 ```
 
 ## API
 
-Uçlar `:8080` üzerinde `/api/v1/auth/*` altında yayınlanıyor; hepsi integration testleriyle kapsanıyor:
+The endpoints under `/api/v1/auth` are public; everything under `/api/v1/users` and `/api/v1/posts` requires an `Authorization: Bearer <token>` header. All of them are covered by tests.
 
-| Yöntem | Yol | İstek | Yanıt |
-|--------|-----|-------|-------|
-| POST | `/api/v1/auth/register` | `{name, username, password}` | `201 user_registered` · `400` doğrulama · `409 username_already_taken` |
+| Method | Path | Request | Responses |
+|--------|------|---------|-----------|
+| POST | `/api/v1/auth/register` | `{name, username, password}` | `201 user_registered` · `400` validation · `409 username_already_taken` |
 | POST | `/api/v1/auth/login` | `{username, password}` | `200 {token, refresh_token}` · `401 invalid_credentials` |
-| POST | `/api/v1/auth/refresh` | `{refresh_token}` | `200 yeni {token, refresh_token}` · `401 invalid_refresh_token` |
+| POST | `/api/v1/auth/refresh` | `{refresh_token}` | `200 new pair` · `401 invalid_refresh_token` |
+| GET | `/api/v1/users/me` | — | `200 profile` · `401` |
+| POST | `/api/v1/users/me/avatar` | multipart `avatar` field | `200 avatar_updated` · `400 invalid_file / file_too_large / unsupported_media_type` · `401` |
+| GET | `/api/v1/users/{username}` | — | `200 profile` · `400 invalid_username` · `404 user_not_found` |
+| POST | `/api/v1/posts` | `{content, tags?}` | skeleton — validates but does not persist yet · `400 invalid_content / invalid_tag` |
+| DELETE | `/api/v1/posts/{id}` | — | `200 post_deleted` · `400 invalid_post_id` · `404 post_not_found` |
 
-## Güvenlik Tasarımı
+## Security Design
 
-- Şifreler **bcrypt (cost 12)** ile hash'lenir; düz metin asla saklanmaz, 72 bayt üstü girdi reddedilir (bcrypt'in sessiz kesme sınırı aşılamaz).
-- Access token: **HS256 imzalı JWT**, 30 dakika ömür, `user_id` + `username` claim'leri taşır.
-- Refresh token: 32 bayt `crypto/rand`; veritabanında **yalnızca SHA-256 hash'i** saklanır — olası bir DB sızıntısında token'lar kullanılamaz.
-- Refresh token'lar **tek kullanımlık**: her yenilemede yenisi verilir, eski satır `DELETE ... RETURNING` ile atomik olarak tüketilir — replay saldırısı ve çift rotasyon imkânsız.
-- Süresi geçmiş refresh token istemciye sunulduğu anda veritabanından temizlenir.
-- Login hataları tek tip `401 invalid_credentials` döner — kullanıcı adı tahminine (enumeration) kapalıdır.
+- Passwords are hashed with **bcrypt (cost 12)**; plain text is never stored and input above the 72-byte bcrypt limit is rejected outright (bcrypt's silent truncation cannot bite).
+- Access tokens are **HS256-signed JWTs** with a 30 minute lifetime, carrying `user_id` and `username` claims; the middleware pins the algorithm, so `none`-algorithm and cross-algorithm confusion attacks fail closed.
+- Refresh tokens are 32 bytes of `crypto/rand`; the database stores **only their SHA-256 hash** — a database leak exposes no usable tokens.
+- Refresh tokens are **single-use**: every refresh issues a new pair and atomically consumes the old row (`DELETE ... RETURNING`) — replay attacks and double rotation are impossible. Presenting an expired token also removes its row.
+- Login failures answer a uniform `401 invalid_credentials` — username enumeration is closed.
+- Post deletion enforces ownership in the `WHERE` clause; unknown posts and someone else's posts answer the same `404`, so probing cannot reveal which posts exist.
+- Avatar uploads are capped at 5 MB and sniffed by magic bytes (JPEG/PNG/WebP). The WebP signature is checked manually, because `http.DetectContentType` does not recognize WebP.
 
-## Hızlı Başlangıç
+## Quick Start
 
-Gereksinim: Go 1.27+, çalışan bir PostgreSQL.
+Requirements: Go 1.27+, a running PostgreSQL.
 
 ```bash
 cp backend/.env.example backend/.env
-# .env içindeki DB_URL ve JWT_SECRET değerlerini doldur
-# güçlü bir secret için: openssl rand -base64 32
+# fill in DB_URL and JWT_SECRET in .env
+# generate a strong secret: openssl rand -base64 32
 
 cd backend
 go run .
 ```
 
-Sunucu varsayılan olarak `:8080` portunda dinler ve `SIGINT`/`SIGTERM` sinyalleriyle düzgün kapanır. Tablolar ilk açılışta otomatik oluşturulur (`store.CreateTables`).
+The server listens on `:8080` by default and shuts down gracefully on `SIGINT`/`SIGTERM`. Tables are created automatically at startup (`store.CreateTables`).
 
-## Testler
+## Testing
 
 ```bash
-go test -race ./...                 # birim testler — DB gerekmez
-go test -tags=integration ./...     # uçtan uca akışlar — DB_URL + çalışan Postgres gerekir
+go test -race ./...                 # unit tests — no database needed
+go test -tags=integration ./...     # end-to-end flows — needs DB_URL + a live Postgres
 ```
 
-Kapsam: doğrulama fonksiyonları (sınır değerleriyle), token üretimi ve parse-back doğrulaması, hash yardımcıları, JSON tel formatı kontratları, register → login → refresh akışı, rotasyon/tepkilit-tüm durumlar ve üç fuzz hedefi.
+Coverage philosophy: every DB-free branch is a unit test; everything that touches SQL is an integration test.
 
-## Lisans
+- **Unit** — validation helpers with boundary values (username 3–32, password 8–72, content ≤ 1000, tags ≤ 10 × ≤ 32); token generation with parse-back verification; hash helpers against known SHA-256 vectors; the JSON wire contracts of every request type; the DB-free contract of every handler (malformed JSON, invalid fields, missing/oversized/non-image uploads, malformed ids, missing secrets) — asserted exact: status, content type and body; five fuzz targets for determinism and invariants.
+- **Integration** — register → login → refresh with rotation and replay rejection; profile lookup by id and by username; deleted accounts answering 404 under still-valid tokens; post deletion through the real router including ownership (a stranger's delete touches nothing).
+
+The integration suite provides its own `JWT_SECRET`; the only external requirement is `DB_URL` pointing at a live Postgres.
+
+## License
 
 [MIT](LICENSE)

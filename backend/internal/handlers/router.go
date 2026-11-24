@@ -4,6 +4,7 @@ package handlers
 
 import (
 	"github.com/coderianx/Lattice/backend/internal/handlers/auth"
+	"github.com/coderianx/Lattice/backend/internal/handlers/posts"
 	"github.com/coderianx/Lattice/backend/internal/handlers/users"
 	"github.com/coderianx/Lattice/backend/internal/middlewares"
 	"github.com/go-chi/chi/v5"
@@ -11,7 +12,7 @@ import (
 
 // APIRouter builds the chi mux for the Lattice API, ready to serve. The
 // endpoints under /api/v1/auth are public; everything under /api/v1/users
-// requires a Bearer access token.
+// and /api/v1/posts requires a Bearer access token.
 func APIRouter() *chi.Mux {
 	router := chi.NewRouter()
 
@@ -31,6 +32,14 @@ func APIRouter() *chi.Mux {
 			r.Get("/me", users.GetMeHandler)
 			r.Post("/me/avatar", users.UploadProfileHandler)
 			r.Get("/{username}", users.GetUserHandler)
+		})
+
+		// post endpoints (auth-protected)
+		r.Route("/posts", func(r chi.Router) {
+			r.Use(middlewares.Auth)
+
+			r.Post("/", posts.CreateNewPostHandler)
+			r.Delete("/{id}", posts.DeletePostHandler)
 		})
 	})
 

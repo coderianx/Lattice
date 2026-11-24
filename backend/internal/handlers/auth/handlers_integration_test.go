@@ -26,6 +26,10 @@ import (
 func requireDatabase(t *testing.T) {
 	t.Helper()
 
+	// The JWT signing key is not on the test process environment: .env is
+	// only loaded by main. Give the flows a stable key to sign with.
+	t.Setenv("JWT_SECRET", "integration-test-secret")
+
 	if os.Getenv("DB_URL") == "" {
 		t.Skip("DB_URL not set: skipping integration test")
 	}

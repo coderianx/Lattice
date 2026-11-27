@@ -7,6 +7,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/coderianx/Lattice/backend/internal/middlewares"
@@ -80,6 +81,21 @@ func TestUploadProfileHandler(t *testing.T) {
 		return withTestClaims(req)
 	}
 
+	t.Run("no token", func(t *testing.T) {
+		t.Parallel()
+
+		buf, contentType := multipartBody(t, pngFixture())
+
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/users/me/avatar", buf)
+		req.Header.Set("Content-Type", contentType)
+
+		rec := httptest.NewRecorder()
+
+		UploadProfileHandler(rec, req)
+
+		assertErrorResponse(t, rec, 401, "invalid_token")
+	})
+
 	t.Run("non-multipart body is rejected", func(t *testing.T) {
 		t.Parallel()
 
@@ -94,6 +110,26 @@ func TestUploadProfileHandler(t *testing.T) {
 		rec := httptest.NewRecorder()
 
 		UploadProfileHandler(rec, req)
+
+		assertErrorResponse(t, rec, 400, "invalid_file")
+	})
+
+	t.Run("multipart body without the avatar field", func(t *testing.T) {
+		t.Parallel()
+
+		var buf bytes.Buffer
+
+		writer := multipart.NewWriter(&buf)
+
+		require.NoError(t, writer.WriteField("other", "value"))
+		require.NoError(t, writer.Close())
+
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/users/me/avatar", &buf)
+		req.Header.Set("Content-Type", writer.FormDataContentType())
+
+		rec := httptest.NewRecorder()
+
+		UploadProfileHandler(rec, withTestClaims(req))
 
 		assertErrorResponse(t, rec, 400, "invalid_file")
 	})
@@ -139,6 +175,20 @@ func TestUploadProfileHandler(t *testing.T) {
 	})
 }
 
+func TestGetMeHandler(t *testing.T) {
+	t.Parallel()
+
+	t.Run("no token", func(t *testing.T) {
+		t.Parallel()
+
+		rec := httptest.NewRecorder()
+
+		GetMeHandler(rec, httptest.NewRequest(http.MethodGet, "/api/v1/users/me", nil))
+
+		assertErrorResponse(t, rec, 401, "invalid_token")
+	})
+}
+
 func TestGetUserHandler(t *testing.T) {
 	t.Parallel()
 
@@ -160,6 +210,20 @@ func TestGetUserHandler(t *testing.T) {
 		t.Parallel()
 
 		req := withTestClaims(httptest.NewRequest(http.MethodGet, "/api/v1/users/ab", nil))
+
+		rec := httptest.NewRecorder()
+
+		mux.ServeHTTP(rec, req)
+
+		assertErrorResponse(t, rec, 400, "invalid_username")
+	})
+
+	t.Run("username above maximum length", func(t *testing.T) {
+		t.Parallel()
+
+		req := withTestClaims(
+			httptest.NewRequest(http.MethodGet, "/api/v1/users/"+strings.Repeat("a", 33), nil),
+		)
 
 		rec := httptest.NewRecorder()
 

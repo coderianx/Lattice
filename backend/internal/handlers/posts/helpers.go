@@ -11,6 +11,12 @@ var (
 	maxPostContentLength int = 1000
 	maxPostTags          int = 10
 	maxPostTagLength     int = 32
+
+	defaultPostListLimit int = 20
+	minPostListLimit     int = 1
+	maxPostListLimit     int = 50
+
+	latestPostsLimit int = 50
 )
 
 func normalizeCreateNewPostReq(req *models.CreateNewPostReq) {

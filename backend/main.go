@@ -39,7 +39,7 @@ func main() {
 
 	server := &http.Server{
 		Addr:    ":8080",
-		Handler: handlers.APIRouter(),
+		Handler: handlers.APIRouter(uiHandler()),
 	}
 
 	go func() {

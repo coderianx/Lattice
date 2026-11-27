@@ -3,18 +3,31 @@
 package handlers
 
 import (
+	"net/http"
+
 	"github.com/coderianx/Lattice/backend/internal/handlers/auth"
 	"github.com/coderianx/Lattice/backend/internal/handlers/posts"
 	"github.com/coderianx/Lattice/backend/internal/handlers/users"
 	"github.com/coderianx/Lattice/backend/internal/middlewares"
 	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
 )
 
 // APIRouter builds the chi mux for the Lattice API, ready to serve. The
 // endpoints under /api/v1/auth are public; everything under /api/v1/users
-// and /api/v1/posts requires a Bearer access token.
-func APIRouter() *chi.Mux {
+// and /api/v1/posts requires a Bearer access token. The spa handler, when
+// not nil, serves the embedded frontend at "/" and every non-API path.
+func APIRouter(spa http.Handler) *chi.Mux {
 	router := chi.NewRouter()
+
+	router.Use(middleware.Logger)
+
+	// The embedded frontend answers "/" and everything the API does not
+	// claim; API routes registered below always win.
+	if spa != nil {
+		router.Handle("/", spa)
+		router.Handle("/*", spa)
+	}
 
 	router.Route("/api/v1", func(r chi.Router) {
 
@@ -39,6 +52,10 @@ func APIRouter() *chi.Mux {
 			r.Use(middlewares.Auth)
 
 			r.Post("/", posts.CreateNewPostHandler)
+			r.Get("/", posts.ListMyPostsHandler)
+			r.Get("/user/{username}", posts.ListPostsByUsernameHandler)
+			r.Get("/latest", posts.LatestPostsHandler)
+			r.Get("/{id}", posts.GetPostByIdHandler)
 			r.Delete("/{id}", posts.DeletePostHandler)
 		})
 	})

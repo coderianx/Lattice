@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/coderianx/Lattice/backend/internal/middlewares"
 	"github.com/coderianx/Lattice/backend/internal/models"
@@ -13,20 +14,16 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-// CreateNewPostHandler decodes and validates the JSON body of a post
-// creation request for the authenticated user. It answers 401 without a
-// valid token and 400 for malformed JSON or invalid fields. The post is
-// not persisted yet: valid requests fall through with an empty 200 until
-// InsertNewPost lands.
+// CreateNewPostHandler creates a new post from the JSON request body for
+// the authenticated user. It answers 201 post_created, 401 without a
+// valid token, and 400 for malformed JSON or invalid fields.
 func CreateNewPostHandler(
 	w http.ResponseWriter,
 	r *http.Request,
 ) {
 	w.Header().Set("Content-Type", "application/json")
 
-	// The claims are not needed until the post is stored; the check only
-	// fails closed if the handler is ever mounted unprotected.
-	_, ok := middlewares.ClaimsFromContext(r.Context())
+	claims, ok := middlewares.ClaimsFromContext(r.Context())
 
 	if !ok {
 		w.WriteHeader(http.StatusUnauthorized)
@@ -64,6 +61,28 @@ func CreateNewPostHandler(
 		return
 	}
 
+	err = repository.InsertNewPost(
+		r.Context(),
+		claims.UserID,
+		req.Content,
+		req.Tags,
+	)
+
+	if err != nil {
+		w.WriteHeader(500)
+
+		json.NewEncoder(w).Encode(map[string]any{
+			"error": "internal_error",
+		})
+
+		return
+	}
+
+	w.WriteHeader(201)
+
+	json.NewEncoder(w).Encode(map[string]any{
+		"message": "post_created",
+	})
 }
 
 // DeletePostHandler deletes the post named in the {id} URL parameter when
@@ -131,5 +150,351 @@ func DeletePostHandler(
 
 	json.NewEncoder(w).Encode(map[string]any{
 		"error": "post_deleted",
+	})
+}
+
+// ListMyPostsHandler returns the authenticated user's own posts, newest
+// first. It answers 401 without a valid token, 400 for malformed limit or
+// offset query parameters, and 200 with a possibly empty "posts" array.
+// Pagination: limit (default 20, at most 50) and offset (default 0).
+func ListMyPostsHandler(
+	w http.ResponseWriter,
+	r *http.Request,
+) {
+	w.Header().Set("Content-Type", "application/json")
+
+	claims, ok := middlewares.ClaimsFromContext(r.Context())
+
+	if !ok {
+		w.WriteHeader(http.StatusUnauthorized)
+
+		json.NewEncoder(w).Encode(map[string]any{
+			"error": "unauthorized",
+		})
+
+		return
+	}
+
+	limit, offset, paginationErr := parsePostListPagination(r)
+
+	if paginationErr != "" {
+		w.WriteHeader(http.StatusBadRequest)
+
+		json.NewEncoder(w).Encode(map[string]any{
+			"error": paginationErr,
+		})
+
+		return
+	}
+
+	posts, err := repository.ListPostsByUserID(
+		r.Context(),
+		claims.UserID,
+		limit,
+		offset,
+	)
+
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+
+		json.NewEncoder(w).Encode(map[string]any{
+			"error": "internal_error",
+		})
+
+		return
+	}
+
+	items := make([]map[string]any, 0, len(posts))
+
+	for _, post := range posts {
+		items = append(items, map[string]any{
+			"id":         post.PostID,
+			"user_id":    post.UserID,
+			"username":   post.Username,
+			"content":    post.Content,
+			"tags":       post.Tags,
+			"created_at": post.CreatedAt,
+		})
+	}
+
+	w.WriteHeader(http.StatusOK)
+
+	json.NewEncoder(w).Encode(map[string]any{
+		"posts": items,
+	})
+}
+
+// parsePostListPagination reads the limit and offset query parameters.
+// It returns the effective values and an error code, empty when both are
+// valid: limit defaults to 20 and is capped at 1..50, offset defaults to
+// 0 and must not be negative.
+func parsePostListPagination(r *http.Request) (int, int, string) {
+	limit := defaultPostListLimit
+
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+
+		if err != nil || parsed < minPostListLimit || parsed > maxPostListLimit {
+			return 0, 0, "invalid_limit"
+		}
+
+		limit = parsed
+	}
+
+	offset := 0
+
+	if raw := r.URL.Query().Get("offset"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+
+		if err != nil || parsed < 0 {
+			return 0, 0, "invalid_offset"
+		}
+
+		offset = parsed
+	}
+
+	return limit, offset, ""
+}
+
+// LatestPostsHandler returns the 50 most recent posts across all users,
+// newest first. It answers 401 without a valid token and 200 with a
+// possibly empty "posts" array. The limit is fixed; the handler takes no
+// pagination parameters.
+func LatestPostsHandler(
+	w http.ResponseWriter,
+	r *http.Request,
+) {
+	w.Header().Set("Content-Type", "application/json")
+
+	// The route lives behind the Auth middleware; the claims check only
+	// fails closed if the handler is ever mounted unprotected.
+	_, ok := middlewares.ClaimsFromContext(r.Context())
+
+	if !ok {
+		w.WriteHeader(http.StatusUnauthorized)
+
+		json.NewEncoder(w).Encode(map[string]any{
+			"error": "unauthorized",
+		})
+
+		return
+	}
+
+	posts, err := repository.ListLatestPosts(
+		r.Context(),
+		latestPostsLimit,
+	)
+
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+
+		json.NewEncoder(w).Encode(map[string]any{
+			"error": "internal_error",
+		})
+
+		return
+	}
+
+	items := make([]map[string]any, 0, len(posts))
+
+	for _, post := range posts {
+		items = append(items, map[string]any{
+			"id":         post.PostID,
+			"user_id":    post.UserID,
+			"username":   post.Username,
+			"content":    post.Content,
+			"tags":       post.Tags,
+			"created_at": post.CreatedAt,
+		})
+	}
+
+	w.WriteHeader(http.StatusOK)
+
+	json.NewEncoder(w).Encode(map[string]any{
+		"posts": items,
+	})
+}
+
+// ListPostsByUsernameHandler returns the posts of the user named in the
+// {username} URL parameter, newest first. It answers 401 without a valid
+// token, 400 for a username that cannot be valid or malformed limit and
+// offset query parameters, 404 for an unknown user, and 200 with a
+// possibly empty "posts" array. Pagination matches ListMyPostsHandler.
+func ListPostsByUsernameHandler(
+	w http.ResponseWriter,
+	r *http.Request,
+) {
+	w.Header().Set("Content-Type", "application/json")
+
+	// The route lives behind the Auth middleware; the claims check only
+	// fails closed if the handler is ever mounted unprotected.
+	_, ok := middlewares.ClaimsFromContext(r.Context())
+
+	if !ok {
+		w.WriteHeader(http.StatusUnauthorized)
+
+		json.NewEncoder(w).Encode(map[string]any{
+			"error": "unauthorized",
+		})
+
+		return
+	}
+
+	username := strings.TrimSpace(chi.URLParam(r, "username"))
+
+	if len(username) < 3 || len(username) > 32 {
+		w.WriteHeader(http.StatusBadRequest)
+
+		json.NewEncoder(w).Encode(map[string]any{
+			"error": "invalid_username",
+		})
+
+		return
+	}
+
+	limit, offset, paginationErr := parsePostListPagination(r)
+
+	if paginationErr != "" {
+		w.WriteHeader(http.StatusBadRequest)
+
+		json.NewEncoder(w).Encode(map[string]any{
+			"error": paginationErr,
+		})
+
+		return
+	}
+
+	profile, err := repository.GetUserProfileWithUsername(
+		r.Context(),
+		username,
+	)
+
+	if err != nil {
+		if errors.Is(err, repository.ErrUserNotFound) {
+			w.WriteHeader(http.StatusNotFound)
+
+			json.NewEncoder(w).Encode(map[string]any{
+				"error": "user_not_found",
+			})
+
+			return
+		}
+
+		w.WriteHeader(http.StatusInternalServerError)
+
+		json.NewEncoder(w).Encode(map[string]any{
+			"error": "internal_error",
+		})
+
+		return
+	}
+
+	posts, err := repository.ListPostsByUserID(
+		r.Context(),
+		profile.UserID,
+		limit,
+		offset,
+	)
+
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+
+		json.NewEncoder(w).Encode(map[string]any{
+			"error": "internal_error",
+		})
+
+		return
+	}
+
+	items := make([]map[string]any, 0, len(posts))
+
+	for _, post := range posts {
+		items = append(items, map[string]any{
+			"id":         post.PostID,
+			"user_id":    post.UserID,
+			"username":   post.Username,
+			"content":    post.Content,
+			"tags":       post.Tags,
+			"created_at": post.CreatedAt,
+		})
+	}
+
+	w.WriteHeader(http.StatusOK)
+
+	json.NewEncoder(w).Encode(map[string]any{
+		"posts": items,
+	})
+}
+
+// GetPostByIdHandler returns a single post with its author identity,
+// identified by the {id} URL parameter. It answers 401 without a valid
+// token, 400 for a malformed id, 404 for an unknown post, and 200 with
+// the post.
+func GetPostByIdHandler(
+	w http.ResponseWriter,
+	r *http.Request,
+) {
+	w.Header().Set("Content-Type", "application/json")
+
+	// The route lives behind the Auth middleware; the claims check only
+	// fails closed if the handler is ever mounted unprotected.
+	_, ok := middlewares.ClaimsFromContext(r.Context())
+
+	if !ok {
+		w.WriteHeader(http.StatusUnauthorized)
+
+		json.NewEncoder(w).Encode(map[string]any{
+			"error": "unauthorized",
+		})
+
+		return
+	}
+
+	postID, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+
+	if err != nil || postID <= 0 {
+		w.WriteHeader(http.StatusBadRequest)
+
+		json.NewEncoder(w).Encode(map[string]any{
+			"error": "invalid_post_id",
+		})
+
+		return
+	}
+
+	post, err := repository.GetPostByID(
+		r.Context(),
+		postID,
+	)
+
+	if err != nil {
+		if errors.Is(err, repository.ErrPostNotFound) {
+			w.WriteHeader(http.StatusNotFound)
+
+			json.NewEncoder(w).Encode(map[string]any{
+				"error": "post_not_found",
+			})
+
+			return
+		}
+
+		w.WriteHeader(http.StatusInternalServerError)
+
+		json.NewEncoder(w).Encode(map[string]any{
+			"error": "internal_error",
+		})
+
+		return
+	}
+
+	w.WriteHeader(http.StatusOK)
+
+	json.NewEncoder(w).Encode(map[string]any{
+		"id":         post.PostID,
+		"user_id":    post.UserID,
+		"username":   post.Username,
+		"content":    post.Content,
+		"tags":       post.Tags,
+		"created_at": post.CreatedAt,
 	})
 }

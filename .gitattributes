@@ -1,0 +1,64 @@
+# ---------------------------------------------------------------------------
+# GitHub Linguist rules.
+#
+# The repository's language bar must never include web page, stylesheet,
+# asset or configuration formats. GitHub builds that bar from the languages
+# it detects in tracked files; `linguist-detectable=false` removes a file
+# from the calculation while keeping normal syntax highlighting and diffs.
+#
+# Patterns without a slash apply at every directory depth, so these rules
+# are recursive on purpose. The list is intentionally broad: adding one more
+# extension is always cheaper than a stray language showing up in the bar.
+#
+# Result: the language bar contains only Go and TypeScript source.
+# ---------------------------------------------------------------------------
+
+# Markup and web documents
+*.html            linguist-detectable=false
+*.htm             linguist-detectable=false
+*.xhtml           linguist-detectable=false
+*.xml             linguist-detectable=false
+*.xsl             linguist-detectable=false
+*.xslt            linguist-detectable=false
+*.svg             linguist-detectable=false
+*.webmanifest     linguist-detectable=false
+*.vue             linguist-detectable=false
+*.svelte          linguist-detectable=false
+
+# Stylesheets and preprocessors
+*.css             linguist-detectable=false
+*.pcss            linguist-detectable=false
+*.postcss         linguist-detectable=false
+*.scss            linguist-detectable=false
+*.sass            linguist-detectable=false
+*.less            linguist-detectable=false
+*.styl            linguist-detectable=false
+*.stylus          linguist-detectable=false
+
+# Data, configuration and documentation
+*.json            linguist-detectable=false
+*.jsonc           linguist-detectable=false
+*.json5           linguist-detectable=false
+*.yaml            linguist-detectable=false
+*.yml             linguist-detectable=false
+*.toml            linguist-detectable=false
+*.ini             linguist-detectable=false
+*.cfg             linguist-detectable=false
+*.conf            linguist-detectable=false
+*.md              linguist-detectable=false
+*.mdx             linguist-detectable=false
+*.txt             linguist-detectable=false
+*.map             linguist-detectable=false
+
+# Frontend build output, dependencies and the embedded bundle are generated
+# or vendored. They are already gitignored, but even a force-added copy must
+# stay out of the language bar.
+ui/node_modules/** linguist-vendored linguist-generated linguist-detectable=false
+ui/dist/**         linguist-vendored linguist-generated linguist-detectable=false
+backend/ui/**      linguist-vendored linguist-generated linguist-detectable=false
+
+# Generated lockfiles never belong to the source mix.
+go.sum             linguist-generated
+package-lock.json  linguist-generated
+pnpm-lock.yaml     linguist-generated
+yarn.lock          linguist-generated

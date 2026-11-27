@@ -63,9 +63,54 @@ func doJSON(
 
 	rec := httptest.NewRecorder()
 
-	handlers.APIRouter().ServeHTTP(rec, req)
+	handlers.APIRouter(nil).ServeHTTP(rec, req)
 
 	return rec
+}
+
+func login(t *testing.T, username, password string) string {
+	t.Helper()
+
+	rec := doJSON(t, http.MethodPost, "/api/v1/auth/login", "", map[string]any{
+		"username": username,
+		"password": password,
+	})
+
+	require.Equal(t, 200, rec.Code)
+
+	var body map[string]any
+
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+
+	token, ok := body["token"].(string)
+
+	require.True(t, ok)
+	require.NotEmpty(t, token)
+
+	return token
+}
+
+func createPost(t *testing.T, token, content string) {
+	t.Helper()
+
+	rec := doJSON(t, http.MethodPost, "/api/v1/posts", token, map[string]any{
+		"content": content,
+		"tags":    []string{"go"},
+	})
+
+	require.Equal(t, 201, rec.Code)
+}
+
+func registerUser(t *testing.T, username, password string) {
+	t.Helper()
+
+	rec := doJSON(t, http.MethodPost, "/api/v1/auth/register", "", map[string]any{
+		"name":     "Integration User",
+		"username": username,
+		"password": password,
+	})
+
+	require.Equal(t, 201, rec.Code)
 }
 
 // TestUsersMeFlow walks the real router: register, login, read the
@@ -85,14 +130,9 @@ func TestUsersMeFlow(t *testing.T) {
 		)
 	})
 
-	rec := doJSON(t, http.MethodPost, "/api/v1/auth/register", "", map[string]any{
-		"name":     "Integration User",
-		"username": username,
-		"password": password,
-	})
-	require.Equal(t, 201, rec.Code)
+	registerUser(t, username, password)
 
-	rec = doJSON(t, http.MethodPost, "/api/v1/auth/login", "", map[string]any{
+	rec := doJSON(t, http.MethodPost, "/api/v1/auth/login", "", map[string]any{
 		"username": username,
 		"password": password,
 	})
@@ -161,34 +201,15 @@ func TestGetUserFlow(t *testing.T) {
 		}
 	})
 
-	for _, username := range []string{viewer, target} {
-		rec := doJSON(t, http.MethodPost, "/api/v1/auth/register", "", map[string]any{
-			"name":     "Integration User",
-			"username": username,
-			"password": password,
-		})
+	registerUser(t, viewer, password)
+	registerUser(t, target, password)
 
-		require.Equal(t, 201, rec.Code)
-	}
-
-	rec := doJSON(t, http.MethodPost, "/api/v1/auth/login", "", map[string]any{
-		"username": viewer,
-		"password": password,
-	})
-	require.Equal(t, 200, rec.Code)
-
-	var loginBody map[string]any
-
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &loginBody))
-
-	accessToken, ok := loginBody["token"].(string)
-	require.True(t, ok)
-	require.NotEmpty(t, accessToken)
+	accessToken := login(t, viewer, password)
 
 	targetUser, err := repository.GetUserWithUsername(context.Background(), target)
 	require.NoError(t, err)
 
-	rec = doJSON(t, http.MethodGet, "/api/v1/users/"+target, accessToken, nil)
+	rec := doJSON(t, http.MethodGet, "/api/v1/users/"+target, accessToken, nil)
 	require.Equal(t, 200, rec.Code)
 
 	var profile map[string]any
@@ -234,37 +255,11 @@ func TestDeletePostFlow(t *testing.T) {
 		}
 	})
 
-	for _, username := range []string{owner, stranger} {
-		rec := doJSON(t, http.MethodPost, "/api/v1/auth/register", "", map[string]any{
-			"name":     "Integration User",
-			"username": username,
-			"password": password,
-		})
+	registerUser(t, owner, password)
+	registerUser(t, stranger, password)
 
-		require.Equal(t, 201, rec.Code)
-	}
-
-	login := func(username string) string {
-		rec := doJSON(t, http.MethodPost, "/api/v1/auth/login", "", map[string]any{
-			"username": username,
-			"password": password,
-		})
-
-		require.Equal(t, 200, rec.Code)
-
-		var body map[string]any
-
-		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
-
-		token, ok := body["token"].(string)
-		require.True(t, ok)
-		require.NotEmpty(t, token)
-
-		return token
-	}
-
-	ownerToken := login(owner)
-	strangerToken := login(stranger)
+	ownerToken := login(t, owner, password)
+	strangerToken := login(t, stranger, password)
 
 	ownerUser, err := repository.GetUserWithUsername(context.Background(), owner)
 	require.NoError(t, err)
@@ -275,10 +270,10 @@ func TestDeletePostFlow(t *testing.T) {
 		err := store.DB.QueryRow(
 			context.Background(),
 			`
-				INSERT INTO posts(user_id,content,tags)
-				VALUES ($1,$2,$3)
-				RETURNING id
-				`,
+			INSERT INTO posts(user_id,content,tags)
+			VALUES ($1,$2,$3)
+			RETURNING id
+			`,
 			ownerUser.UserID,
 			"integration post",
 			[]string{"go"},
@@ -345,4 +340,308 @@ func TestDeletePostFlow(t *testing.T) {
 
 	rec = doJSON(t, http.MethodDelete, "/api/v1/posts/0", ownerToken, nil)
 	require.Equal(t, 400, rec.Code)
+}
+
+// TestListMyPostsFlow creates posts through the real endpoint and reads
+// them back: newest first, scoped to the owner, and paginated.
+func TestListMyPostsFlow(t *testing.T) {
+	requireDatabase(t)
+
+	password := "correct horse battery staple"
+
+	owner := fmt.Sprintf("it_%d", time.Now().UnixNano())
+	stranger := fmt.Sprintf("it_%d", time.Now().UnixNano()+1)
+
+	t.Cleanup(func() {
+		for _, username := range []string{owner, stranger} {
+			_, _ = store.DB.Exec(
+				context.Background(),
+				"DELETE FROM users WHERE username = $1",
+				username,
+			)
+		}
+	})
+
+	registerUser(t, owner, password)
+	registerUser(t, stranger, password)
+
+	ownerToken := login(t, owner, password)
+	strangerToken := login(t, stranger, password)
+
+	createPost(t, ownerToken, "first post")
+	createPost(t, ownerToken, "second post")
+	createPost(t, strangerToken, "stranger post")
+
+	ownerUser, err := repository.GetUserWithUsername(context.Background(), owner)
+	require.NoError(t, err)
+
+	// The list is the owner's only: newest first, stranger post absent.
+	rec := doJSON(t, http.MethodGet, "/api/v1/posts", ownerToken, nil)
+	require.Equal(t, 200, rec.Code)
+
+	var body map[string]any
+
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+
+	rawPosts, ok := body["posts"].([]any)
+	require.True(t, ok)
+	require.Len(t, rawPosts, 2)
+
+	first, ok := rawPosts[0].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "second post", first["content"])
+	assert.Equal(t, float64(ownerUser.UserID), first["user_id"])
+	assert.Equal(t, owner, first["username"])
+
+	second, ok := rawPosts[1].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "first post", second["content"])
+
+	// limit=1 returns only the newest post.
+	rec = doJSON(t, http.MethodGet, "/api/v1/posts?limit=1", ownerToken, nil)
+	require.Equal(t, 200, rec.Code)
+
+	var limited map[string]any
+
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &limited))
+
+	limitedPosts, ok := limited["posts"].([]any)
+	require.True(t, ok)
+	require.Len(t, limitedPosts, 1)
+
+	firstLimited, ok := limitedPosts[0].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "second post", firstLimited["content"])
+
+	// offset=1 skips the newest post.
+	rec = doJSON(t, http.MethodGet, "/api/v1/posts?limit=1&offset=1", ownerToken, nil)
+	require.Equal(t, 200, rec.Code)
+
+	var offsetBody map[string]any
+
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &offsetBody))
+
+	offsetPosts, ok := offsetBody["posts"].([]any)
+	require.True(t, ok)
+	require.Len(t, offsetPosts, 1)
+
+	firstOffset, ok := offsetPosts[0].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "first post", firstOffset["content"])
+
+	// Without a token the middleware answers before the handler runs.
+	rec = doJSON(t, http.MethodGet, "/api/v1/posts", "", nil)
+	require.Equal(t, 401, rec.Code)
+}
+
+// TestListPostsByUsernameFlow reads another user's posts by username
+// through the real router, plus the unknown-user and invalid-name paths.
+func TestListPostsByUsernameFlow(t *testing.T) {
+	requireDatabase(t)
+
+	password := "correct horse battery staple"
+
+	owner := fmt.Sprintf("it_%d", time.Now().UnixNano())
+	stranger := fmt.Sprintf("it_%d", time.Now().UnixNano()+1)
+	unknown := fmt.Sprintf("it_%d", time.Now().UnixNano()+2)
+
+	t.Cleanup(func() {
+		for _, username := range []string{owner, stranger} {
+			_, _ = store.DB.Exec(
+				context.Background(),
+				"DELETE FROM users WHERE username = $1",
+				username,
+			)
+		}
+	})
+
+	registerUser(t, owner, password)
+	registerUser(t, stranger, password)
+
+	ownerToken := login(t, owner, password)
+	strangerToken := login(t, stranger, password)
+
+	createPost(t, ownerToken, "first post")
+	createPost(t, ownerToken, "second post")
+	createPost(t, strangerToken, "stranger post")
+
+	ownerUser, err := repository.GetUserWithUsername(context.Background(), owner)
+	require.NoError(t, err)
+
+	// The stranger lists the owner's posts by username.
+	rec := doJSON(t, http.MethodGet, "/api/v1/posts/user/"+owner, strangerToken, nil)
+	require.Equal(t, 200, rec.Code)
+
+	var body map[string]any
+
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+
+	rawPosts, ok := body["posts"].([]any)
+	require.True(t, ok)
+	require.Len(t, rawPosts, 2)
+
+	first, ok := rawPosts[0].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "second post", first["content"])
+	assert.Equal(t, float64(ownerUser.UserID), first["user_id"])
+	assert.Equal(t, owner, first["username"])
+
+	second, ok := rawPosts[1].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "first post", second["content"])
+	assert.Equal(t, float64(ownerUser.UserID), second["user_id"])
+	assert.Equal(t, owner, second["username"])
+
+	// An unknown username answers user_not_found.
+	rec = doJSON(t, http.MethodGet, "/api/v1/posts/user/"+unknown, strangerToken, nil)
+	require.Equal(t, 404, rec.Code)
+
+	var unknownBody map[string]any
+
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &unknownBody))
+	assert.Equal(t, map[string]any{"error": "user_not_found"}, unknownBody)
+
+	// A username that cannot be valid is rejected before the lookup.
+	rec = doJSON(t, http.MethodGet, "/api/v1/posts/user/ab", strangerToken, nil)
+	require.Equal(t, 400, rec.Code)
+
+	// Without a token the middleware answers before the handler runs.
+	rec = doJSON(t, http.MethodGet, "/api/v1/posts/user/"+owner, "", nil)
+	require.Equal(t, 401, rec.Code)
+}
+
+// TestLatestPostsFlow creates posts from two accounts and reads the
+// global latest feed: newest first across all users.
+func TestLatestPostsFlow(t *testing.T) {
+	requireDatabase(t)
+
+	password := "correct horse battery staple"
+
+	owner := fmt.Sprintf("it_%d", time.Now().UnixNano())
+	stranger := fmt.Sprintf("it_%d", time.Now().UnixNano()+1)
+
+	t.Cleanup(func() {
+		for _, username := range []string{owner, stranger} {
+			_, _ = store.DB.Exec(
+				context.Background(),
+				"DELETE FROM users WHERE username = $1",
+				username,
+			)
+		}
+	})
+
+	registerUser(t, owner, password)
+	registerUser(t, stranger, password)
+
+	ownerToken := login(t, owner, password)
+	strangerToken := login(t, stranger, password)
+
+	createPost(t, ownerToken, "first post")
+	createPost(t, ownerToken, "second post")
+	createPost(t, strangerToken, "third post")
+
+	strangerUser, err := repository.GetUserWithUsername(context.Background(), stranger)
+	require.NoError(t, err)
+
+	// The feed spans all users, newest first: the stranger's post is
+	// included alongside the owner's.
+	rec := doJSON(t, http.MethodGet, "/api/v1/posts/latest", strangerToken, nil)
+	require.Equal(t, 200, rec.Code)
+
+	var body map[string]any
+
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+
+	rawPosts, ok := body["posts"].([]any)
+	require.True(t, ok)
+	require.GreaterOrEqual(t, len(rawPosts), 3)
+
+	first, ok := rawPosts[0].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "third post", first["content"])
+	assert.Equal(t, float64(strangerUser.UserID), first["user_id"])
+	assert.Equal(t, stranger, first["username"])
+
+	second, ok := rawPosts[1].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "second post", second["content"])
+
+	third, ok := rawPosts[2].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "first post", third["content"])
+
+	// Without a token the middleware answers before the handler runs.
+	rec = doJSON(t, http.MethodGet, "/api/v1/posts/latest", "", nil)
+	require.Equal(t, 401, rec.Code)
+}
+
+// TestGetPostByIdFlow creates a post through the real endpoint and reads
+// it back by id: content, author identity, unknown id, and malformed id.
+func TestGetPostByIdFlow(t *testing.T) {
+	requireDatabase(t)
+
+	password := "correct horse battery staple"
+
+	owner := fmt.Sprintf("it_%d", time.Now().UnixNano())
+
+	t.Cleanup(func() {
+		_, _ = store.DB.Exec(
+			context.Background(),
+			"DELETE FROM users WHERE username = $1",
+			owner,
+		)
+	})
+
+	registerUser(t, owner, password)
+
+	token := login(t, owner, password)
+
+	ownerUser, err := repository.GetUserWithUsername(context.Background(), owner)
+	require.NoError(t, err)
+
+	createPost(t, token, "integration post")
+
+	var postID int64
+
+	err = store.DB.QueryRow(
+		context.Background(),
+		"SELECT id FROM posts WHERE user_id = $1 AND content = $2",
+		ownerUser.UserID,
+		"integration post",
+	).Scan(&postID)
+	require.NoError(t, err)
+
+	rec := doJSON(t, http.MethodGet, fmt.Sprintf("/api/v1/posts/%d", postID), token, nil)
+	require.Equal(t, 200, rec.Code)
+
+	var body map[string]any
+
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	assert.Equal(t, float64(postID), body["id"])
+	assert.Equal(t, float64(ownerUser.UserID), body["user_id"])
+	assert.Equal(t, owner, body["username"])
+	assert.Equal(t, "integration post", body["content"])
+	assert.NotEmpty(t, body["created_at"])
+
+	// Unknown id answers post_not_found.
+	rec = doJSON(t, http.MethodGet, "/api/v1/posts/999999999", token, nil)
+	require.Equal(t, 404, rec.Code)
+
+	var notFound map[string]any
+
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &notFound))
+	assert.Equal(t, map[string]any{"error": "post_not_found"}, notFound)
+
+	// Malformed ids never reach the database.
+	rec = doJSON(t, http.MethodGet, "/api/v1/posts/abc", token, nil)
+	require.Equal(t, 400, rec.Code)
+
+	var malformed map[string]any
+
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &malformed))
+	assert.Equal(t, map[string]any{"error": "invalid_post_id"}, malformed)
+
+	// Without a token the middleware answers before the handler runs.
+	rec = doJSON(t, http.MethodGet, fmt.Sprintf("/api/v1/posts/%d", postID), "", nil)
+	require.Equal(t, 401, rec.Code)
 }

@@ -75,6 +75,12 @@ func TestAuth(t *testing.T) {
 			wantErrCode: "invalid_token",
 		},
 		{
+			name:        "Bearer with an empty token",
+			authHeader:  "Bearer ",
+			wantStatus:  401,
+			wantErrCode: "invalid_token",
+		},
+		{
 			name:        "token signed with attacker secret",
 			authHeader:  "Bearer " + signToken(t, "attacker-secret", jwt.SigningMethodHS256, validClaims()),
 			wantStatus:  401,

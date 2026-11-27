@@ -182,6 +182,13 @@ func TestDeletePostHandler(t *testing.T) {
 			want:    400,
 			wantErr: "invalid_post_id",
 		},
+		{
+			name:    "id overflows int64",
+			claims:  true,
+			target:  "/api/v1/posts/99999999999999999999",
+			want:    400,
+			wantErr: "invalid_post_id",
+		},
 	}
 
 	for _, tt := range tests {
@@ -189,6 +196,253 @@ func TestDeletePostHandler(t *testing.T) {
 			t.Parallel()
 
 			req := httptest.NewRequest(http.MethodDelete, tt.target, nil)
+
+			if tt.claims {
+				req = withTestClaims(req)
+			}
+
+			rec := httptest.NewRecorder()
+
+			mux.ServeHTTP(rec, req)
+
+			assertErrorResponse(t, rec, tt.want, tt.wantErr)
+		})
+	}
+}
+
+func TestListMyPostsHandler(t *testing.T) {
+	t.Parallel()
+
+	// A minimal mux so the query string reaches the handler as it would
+	// through the real router.
+	mux := chi.NewMux()
+	mux.Get("/api/v1/posts", posts.ListMyPostsHandler)
+
+	tests := []struct {
+		name    string
+		claims  bool
+		target  string
+		want    int
+		wantErr string
+	}{
+		{
+			name:    "no token",
+			claims:  false,
+			target:  "/api/v1/posts",
+			want:    401,
+			wantErr: "unauthorized",
+		},
+		{
+			name:    "non-numeric limit",
+			claims:  true,
+			target:  "/api/v1/posts?limit=abc",
+			want:    400,
+			wantErr: "invalid_limit",
+		},
+		{
+			name:    "limit below minimum",
+			claims:  true,
+			target:  "/api/v1/posts?limit=0",
+			want:    400,
+			wantErr: "invalid_limit",
+		},
+		{
+			name:    "limit above maximum",
+			claims:  true,
+			target:  "/api/v1/posts?limit=51",
+			want:    400,
+			wantErr: "invalid_limit",
+		},
+		{
+			name:    "non-numeric offset",
+			claims:  true,
+			target:  "/api/v1/posts?offset=abc",
+			want:    400,
+			wantErr: "invalid_offset",
+		},
+		{
+			name:    "negative offset",
+			claims:  true,
+			target:  "/api/v1/posts?offset=-1",
+			want:    400,
+			wantErr: "invalid_offset",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			req := httptest.NewRequest(http.MethodGet, tt.target, nil)
+
+			if tt.claims {
+				req = withTestClaims(req)
+			}
+
+			rec := httptest.NewRecorder()
+
+			mux.ServeHTTP(rec, req)
+
+			assertErrorResponse(t, rec, tt.want, tt.wantErr)
+		})
+	}
+}
+
+func TestListPostsByUsernameHandler(t *testing.T) {
+	t.Parallel()
+
+	// A minimal mux so the {username} segment and the query string reach
+	// the handler as they would through the real router.
+	mux := chi.NewMux()
+	mux.Get("/api/v1/posts/user/{username}", posts.ListPostsByUsernameHandler)
+
+	tests := []struct {
+		name    string
+		claims  bool
+		target  string
+		want    int
+		wantErr string
+	}{
+		{
+			name:    "no token",
+			claims:  false,
+			target:  "/api/v1/posts/user/ada",
+			want:    401,
+			wantErr: "unauthorized",
+		},
+		{
+			name:    "username below minimum length",
+			claims:  true,
+			target:  "/api/v1/posts/user/ab",
+			want:    400,
+			wantErr: "invalid_username",
+		},
+		{
+			name:    "username above maximum length",
+			claims:  true,
+			target:  "/api/v1/posts/user/" + strings.Repeat("a", 33),
+			want:    400,
+			wantErr: "invalid_username",
+		},
+		{
+			name:    "limit above maximum",
+			claims:  true,
+			target:  "/api/v1/posts/user/ada?limit=51",
+			want:    400,
+			wantErr: "invalid_limit",
+		},
+		{
+			name:    "non-numeric limit",
+			claims:  true,
+			target:  "/api/v1/posts/user/ada?limit=abc",
+			want:    400,
+			wantErr: "invalid_limit",
+		},
+		{
+			name:    "negative offset",
+			claims:  true,
+			target:  "/api/v1/posts/user/ada?offset=-1",
+			want:    400,
+			wantErr: "invalid_offset",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			req := httptest.NewRequest(http.MethodGet, tt.target, nil)
+
+			if tt.claims {
+				req = withTestClaims(req)
+			}
+
+			rec := httptest.NewRecorder()
+
+			mux.ServeHTTP(rec, req)
+
+			assertErrorResponse(t, rec, tt.want, tt.wantErr)
+		})
+	}
+}
+
+func TestLatestPostsHandler(t *testing.T) {
+	t.Parallel()
+
+	mux := chi.NewMux()
+	mux.Get("/api/v1/posts/latest", posts.LatestPostsHandler)
+
+	// The success path always touches the database, so only the token
+	// branch is testable here.
+	t.Run("no token", func(t *testing.T) {
+		t.Parallel()
+
+		rec := httptest.NewRecorder()
+
+		mux.ServeHTTP(
+			rec,
+			httptest.NewRequest(http.MethodGet, "/api/v1/posts/latest", nil),
+		)
+
+		assertErrorResponse(t, rec, 401, "unauthorized")
+	})
+}
+
+func TestGetPostByIdHandler(t *testing.T) {
+	t.Parallel()
+
+	mux := chi.NewMux()
+	mux.Get("/api/v1/posts/{id}", posts.GetPostByIdHandler)
+
+	tests := []struct {
+		name    string
+		claims  bool
+		target  string
+		want    int
+		wantErr string
+	}{
+		{
+			name:    "no token",
+			claims:  false,
+			target:  "/api/v1/posts/1",
+			want:    401,
+			wantErr: "unauthorized",
+		},
+		{
+			name:    "non-numeric id",
+			claims:  true,
+			target:  "/api/v1/posts/abc",
+			want:    400,
+			wantErr: "invalid_post_id",
+		},
+		{
+			name:    "zero id",
+			claims:  true,
+			target:  "/api/v1/posts/0",
+			want:    400,
+			wantErr: "invalid_post_id",
+		},
+		{
+			name:    "negative id",
+			claims:  true,
+			target:  "/api/v1/posts/-5",
+			want:    400,
+			wantErr: "invalid_post_id",
+		},
+		{
+			name:    "id overflows int64",
+			claims:  true,
+			target:  "/api/v1/posts/99999999999999999999",
+			want:    400,
+			wantErr: "invalid_post_id",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			req := httptest.NewRequest(http.MethodGet, tt.target, nil)
 
 			if tt.claims {
 				req = withTestClaims(req)

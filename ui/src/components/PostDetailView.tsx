@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, Navigate, useParams } from 'react-router-dom'
 import Avatar from './Avatar'
+import LikeButton from './LikeButton'
 import { asNumber, asString, asStringArray, callApi, type Post } from '../lib/api'
 import { clearTokens } from '../lib/auth'
 import { formatFullDate } from '../lib/format'
@@ -46,7 +47,8 @@ function PostHeader() {
 
 // PostDetailView is the Twitter-style single-post page reached from a
 // feed row: author identity with avatar, full untruncated content, tags
-// and timestamp, all inside one quiet card.
+// and timestamp, with the like action in a footer bar, all inside one
+// quiet card.
 export default function PostDetailView() {
   const { id } = useParams<{ id: string }>()
 
@@ -68,6 +70,7 @@ export default function PostDetailView() {
           content: asString(data.content),
           tags: asStringArray(data.tags),
           created_at: asString(data.created_at),
+          like_count: asNumber(data.like_count),
         })
         setAuthor(emptyAuthor)
         setState('ready')
@@ -167,7 +170,12 @@ export default function PostDetailView() {
 
           <div className="min-w-0 flex-1 pt-0.5">
             <p className="flex flex-wrap items-baseline gap-x-1.5">
-              <span className="truncate font-semibold">{authorName}</span>
+              <Link
+                to={`/@${post.username}`}
+                className="truncate rounded-sm font-semibold outline-none transition-colors duration-150 hover:text-secondary focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {authorName}
+              </Link>
               <span className="truncate text-sm text-muted-foreground">@{post.username}</span>
             </p>
             <p className="mt-0.5 text-sm text-muted-foreground">
@@ -192,6 +200,15 @@ export default function PostDetailView() {
             </ul>
           ) : null}
         </div>
+
+        <footer className="flex items-center border-t border-border px-4 py-3 md:px-5">
+          <LikeButton
+            postId={post.id}
+            initialCount={post.like_count}
+            size="md"
+            onGone={() => setState('gone')}
+          />
+        </footer>
       </article>
     </div>
   )

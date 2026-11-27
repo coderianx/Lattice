@@ -19,6 +19,26 @@
   --color-destructive: #f87171;
   --color-ring: #fb7185;
   --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+
+  /* The like heart's single orchestrated moment: a 300ms pop on the
+   * optimistic flip. Unliking never animates -- the fill just fades.
+   * The global reduced-motion override near the bottom of this file
+   * flattens it for users who ask for less motion. */
+  --animate-heart-pop: heart-pop 300ms ease-out;
+
+  @keyframes heart-pop {
+    0% {
+      transform: scale(0.85);
+    }
+
+    50% {
+      transform: scale(1.25);
+    }
+
+    100% {
+      transform: scale(1);
+    }
+  }
 }
 
 @layer base {

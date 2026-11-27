@@ -456,3 +456,73 @@ func TestGetPostByIdHandler(t *testing.T) {
 		})
 	}
 }
+
+func TestStatusPostLikeHandler(t *testing.T) {
+	t.Parallel()
+
+	// A minimal mux so chi.URLParam actually extracts the {id} value.
+	mux := chi.NewMux()
+	mux.Get("/api/v1/posts/{id}/like", posts.StatusPostLikeHandler)
+
+	tests := []struct {
+		name    string
+		claims  bool
+		target  string
+		want    int
+		wantErr string
+	}{
+		{
+			name:    "no token",
+			claims:  false,
+			target:  "/api/v1/posts/1/like",
+			want:    401,
+			wantErr: "unauthorized",
+		},
+		{
+			name:    "non-numeric id",
+			claims:  true,
+			target:  "/api/v1/posts/abc/like",
+			want:    400,
+			wantErr: "invalid_post_id",
+		},
+		{
+			name:    "zero id",
+			claims:  true,
+			target:  "/api/v1/posts/0/like",
+			want:    400,
+			wantErr: "invalid_post_id",
+		},
+		{
+			name:    "negative id",
+			claims:  true,
+			target:  "/api/v1/posts/-5/like",
+			want:    400,
+			wantErr: "invalid_post_id",
+		},
+		{
+			name:    "id overflows int64",
+			claims:  true,
+			target:  "/api/v1/posts/99999999999999999999/like",
+			want:    400,
+			wantErr: "invalid_post_id",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			req := httptest.NewRequest(http.MethodGet, tt.target, nil)
+
+			if tt.claims {
+				req = withTestClaims(req)
+			}
+
+			rec := httptest.NewRecorder()
+
+			mux.ServeHTTP(rec, req)
+
+			assertErrorResponse(t, rec, tt.want, tt.wantErr)
+		})
+	}
+}

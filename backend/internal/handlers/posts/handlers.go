@@ -214,6 +214,7 @@ func ListMyPostsHandler(
 			"content":    post.Content,
 			"tags":       post.Tags,
 			"created_at": post.CreatedAt,
+			"like_count": post.LikeCount,
 		})
 	}
 
@@ -305,6 +306,7 @@ func LatestPostsHandler(
 			"content":    post.Content,
 			"tags":       post.Tags,
 			"created_at": post.CreatedAt,
+			"like_count": post.LikeCount,
 		})
 	}
 
@@ -416,6 +418,7 @@ func ListPostsByUsernameHandler(
 			"content":    post.Content,
 			"tags":       post.Tags,
 			"created_at": post.CreatedAt,
+			"like_count": post.LikeCount,
 		})
 	}
 
@@ -496,5 +499,228 @@ func GetPostByIdHandler(
 		"content":    post.Content,
 		"tags":       post.Tags,
 		"created_at": post.CreatedAt,
+		"like_count": post.LikeCount,
+	})
+}
+
+// LikePostHandler likes the post named in the {id} URL parameter for the
+// authenticated user. It answers 401 without a valid token, 400 for a
+// malformed id, 404 for an unknown post, 409 when the user has already
+// liked the post, and 200 once the like is stored.
+func LikePostHandler(
+	w http.ResponseWriter,
+	r *http.Request,
+) {
+	w.Header().Set("Content-Type", "application/json")
+
+	claims, ok := middlewares.ClaimsFromContext(r.Context())
+
+	if !ok {
+		w.WriteHeader(http.StatusUnauthorized)
+
+		json.NewEncoder(w).Encode(map[string]any{
+			"error": "unauthorized",
+		})
+
+		return
+	}
+
+	postID, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+
+	if err != nil || postID <= 0 {
+		w.WriteHeader(http.StatusBadRequest)
+
+		json.NewEncoder(w).Encode(map[string]any{
+			"error": "invalid_post_id",
+		})
+
+		return
+	}
+
+	err = repository.LikePost(
+		r.Context(),
+		postID,
+		claims.UserID,
+	)
+
+	if err != nil {
+		if errors.Is(err, repository.ErrPostNotFound) {
+			w.WriteHeader(http.StatusNotFound)
+
+			json.NewEncoder(w).Encode(map[string]any{
+				"error": "post_not_found",
+			})
+
+			return
+		}
+
+		if errors.Is(err, repository.ErrPostAlreadyLiked) {
+			w.WriteHeader(http.StatusConflict)
+
+			json.NewEncoder(w).Encode(map[string]any{
+				"error": "post_already_liked",
+			})
+
+			return
+		}
+
+		w.WriteHeader(http.StatusInternalServerError)
+
+		json.NewEncoder(w).Encode(map[string]any{
+			"error": "internal_error",
+		})
+
+		return
+	}
+
+	w.WriteHeader(http.StatusOK)
+
+	json.NewEncoder(w).Encode(map[string]any{
+		"message": "post_liked",
+	})
+}
+
+// UnlikePostHandler removes the authenticated user's like from the
+// post named in the {id} URL parameter. It answers 401 without a
+// valid token, 400 for a malformed id, 404 for an unknown post, 409
+// when the user has not liked the post, and 200 once the like is
+// removed.
+func UnlikePostHandler(
+	w http.ResponseWriter,
+	r *http.Request,
+) {
+	w.Header().Set("Content-Type", "application/json")
+
+	claims, ok := middlewares.ClaimsFromContext(r.Context())
+
+	if !ok {
+		w.WriteHeader(http.StatusUnauthorized)
+
+		json.NewEncoder(w).Encode(map[string]any{
+			"error": "unauthorized",
+		})
+
+		return
+	}
+
+	postID, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+
+	if err != nil || postID <= 0 {
+		w.WriteHeader(http.StatusBadRequest)
+
+		json.NewEncoder(w).Encode(map[string]any{
+			"error": "invalid_post_id",
+		})
+
+		return
+	}
+
+	err = repository.UnlikePost(
+		r.Context(),
+		postID,
+		claims.UserID,
+	)
+
+	if err != nil {
+		if errors.Is(err, repository.ErrPostNotFound) {
+			w.WriteHeader(http.StatusNotFound)
+
+			json.NewEncoder(w).Encode(map[string]any{
+				"error": "post_not_found",
+			})
+
+			return
+		}
+
+		if errors.Is(err, repository.ErrPostNotLiked) {
+			w.WriteHeader(http.StatusConflict)
+
+			json.NewEncoder(w).Encode(map[string]any{
+				"error": "post_not_liked",
+			})
+
+			return
+		}
+
+		w.WriteHeader(http.StatusInternalServerError)
+
+		json.NewEncoder(w).Encode(map[string]any{
+			"error": "internal_error",
+		})
+
+		return
+	}
+
+	w.WriteHeader(http.StatusOK)
+
+	json.NewEncoder(w).Encode(map[string]any{
+		"message": "post_unliked",
+	})
+}
+
+// StatusPostLikeHandler reports whether the authenticated user has
+// liked the post named in the {id} URL parameter. It answers 401
+// without a valid token, 400 for a malformed id, 404 for an unknown
+// post, and 200 with the like state otherwise.
+func StatusPostLikeHandler(
+	w http.ResponseWriter,
+	r *http.Request,
+) {
+	w.Header().Set("Content-Type", "application/json")
+
+	claims, ok := middlewares.ClaimsFromContext(r.Context())
+
+	if !ok {
+		w.WriteHeader(http.StatusUnauthorized)
+
+		json.NewEncoder(w).Encode(map[string]any{
+			"error": "unauthorized",
+		})
+
+		return
+	}
+
+	postID, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+
+	if err != nil || postID <= 0 {
+		w.WriteHeader(http.StatusBadRequest)
+
+		json.NewEncoder(w).Encode(map[string]any{
+			"error": "invalid_post_id",
+		})
+
+		return
+	}
+
+	liked, err := repository.StatusPostLike(
+		r.Context(),
+		postID,
+		claims.UserID,
+	)
+
+	if err != nil {
+		if errors.Is(err, repository.ErrPostNotFound) {
+			w.WriteHeader(http.StatusNotFound)
+
+			json.NewEncoder(w).Encode(map[string]any{
+				"error": "post_not_found",
+			})
+
+			return
+		}
+
+		w.WriteHeader(http.StatusInternalServerError)
+
+		json.NewEncoder(w).Encode(map[string]any{
+			"error": "internal_error",
+		})
+
+		return
+	}
+
+	w.WriteHeader(http.StatusOK)
+
+	json.NewEncoder(w).Encode(map[string]any{
+		"liked": liked,
 	})
 }

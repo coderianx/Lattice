@@ -1,10 +1,18 @@
-import { useEffect, useRef, useState, type ChangeEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { Navigate } from 'react-router-dom'
+import ProfilePosts from './ProfilePosts'
+import ProfileTabs, { type ProfileTab, type ProfileTabId } from './ProfileTabs'
 import { asString, callApi, uploadAvatar } from '../lib/api'
 import { clearTokens } from '../lib/auth'
+import { formatJoinedLabel } from '../lib/format'
 import { messageFor } from '../lib/messages'
 
 const maxUploadBytes = 5 * 1024 * 1024
+
+// The profile's section tabs. This array is the single place to grow
+// the profile: extend ProfileTabId, append an entry, and add the
+// matching panel below the tab bar.
+const profileTabs: ProfileTab[] = [{ id: 'posts', label: 'Posts' }]
 
 type Me = {
   id: number
@@ -26,16 +34,6 @@ function initialsOf(name: string): string {
       .join('')
       .toUpperCase() || '?'
   )
-}
-
-function joinedLabel(createdAt: string | null): string | null {
-  if (createdAt === null) return null
-
-  const date = new Date(createdAt)
-
-  if (Number.isNaN(date.getTime())) return null
-
-  return date.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
 }
 
 const CameraIcon = (
@@ -60,6 +58,12 @@ export default function ProfileView() {
   const [uploading, setUploading] = useState(false)
   const [uploadError, setUploadError] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+
+  const [activeTab, setActiveTab] = useState<ProfileTabId>('posts')
+
+  // Stable so ProfilePosts' fetch effect and the like buttons can
+  // depend on it without re-running.
+  const handleGone = useCallback(() => setView({ kind: 'gone' }), [])
 
   async function loadProfile() {
     const response = await callApi('/api/v1/users/me', { auth: true })
@@ -169,7 +173,7 @@ export default function ProfileView() {
   }
 
   const { me } = view
-  const joined = joinedLabel(me.createdAt)
+  const joined = formatJoinedLabel(me.createdAt)
 
   return (
     <div className="max-w-lg">
@@ -225,6 +229,24 @@ export default function ProfileView() {
 
       {joined !== null ? (
         <p className="mt-10 border-t border-border pt-6 text-sm text-muted-foreground">Joined {joined}</p>
+      ) : null}
+
+      <ProfileTabs tabs={profileTabs} activeTab={activeTab} onSelect={setActiveTab} />
+
+      {activeTab === 'posts' ? (
+        <div
+          role="tabpanel"
+          id="profile-panel-posts"
+          aria-labelledby="profile-tab-posts"
+          className="mt-6"
+        >
+          <ProfilePosts
+            username={null}
+            authorName={me.name}
+            authorAvatarUrl={me.avatarUrl}
+            onGone={handleGone}
+          />
+        </div>
       ) : null}
     </div>
   )

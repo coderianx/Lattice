@@ -2,13 +2,14 @@ type AvatarProps = {
   name: string
   username: string
   src: string
-  size?: 'sm' | 'md' | 'lg'
+  size?: 'sm' | 'md' | 'lg' | 'xl'
 }
 
 const sizeClassName = {
   sm: 'h-8 w-8 text-[11px]',
   md: 'h-10 w-10 text-sm',
   lg: 'h-12 w-12 text-base',
+  xl: 'h-20 w-20 text-2xl',
 }
 
 function initials(name: string, username: string): string {

@@ -86,6 +86,10 @@ type Post struct {
 	Tags []string
 	// CreatedAt is the time the post was stored.
 	CreatedAt time.Time
+	// LikeCount is the number of likes the post has received. The read
+	// queries carry it along as a subquery column instead of a separate
+	// lookup, so listing posts costs no extra round trips.
+	LikeCount int64
 }
 
 // ListPostsByUserID returns the posts of the given user, newest first,
@@ -100,7 +104,8 @@ func ListPostsByUserID(
 	rows, err := store.DB.Query(
 		ctx,
 		`
-		SELECT p.id, p.user_id, p.content, p.tags, p.created_at, u.username
+		SELECT p.id, p.user_id, p.content, p.tags, p.created_at, u.username,
+			(SELECT COUNT(*) FROM post_likes pl WHERE pl.post_id = p.id) AS like_count
 		FROM posts p
 		JOIN users u ON u.id = p.user_id
 		WHERE p.user_id = $1
@@ -123,7 +128,7 @@ func ListPostsByUserID(
 	for rows.Next() {
 		var post Post
 
-		if err := rows.Scan(&post.PostID, &post.UserID, &post.Content, &post.Tags, &post.CreatedAt, &post.Username); err != nil {
+		if err := rows.Scan(&post.PostID, &post.UserID, &post.Content, &post.Tags, &post.CreatedAt, &post.Username, &post.LikeCount); err != nil {
 			return nil, err
 		}
 
@@ -147,7 +152,8 @@ func ListLatestPosts(
 	rows, err := store.DB.Query(
 		ctx,
 		`
-		SELECT p.id, p.user_id, p.content, p.tags, p.created_at, u.username
+		SELECT p.id, p.user_id, p.content, p.tags, p.created_at, u.username,
+			(SELECT COUNT(*) FROM post_likes pl WHERE pl.post_id = p.id) AS like_count
 		FROM posts p
 		JOIN users u ON u.id = p.user_id
 		ORDER BY p.created_at DESC, p.id DESC
@@ -167,7 +173,7 @@ func ListLatestPosts(
 	for rows.Next() {
 		var post Post
 
-		if err := rows.Scan(&post.PostID, &post.UserID, &post.Content, &post.Tags, &post.CreatedAt, &post.Username); err != nil {
+		if err := rows.Scan(&post.PostID, &post.UserID, &post.Content, &post.Tags, &post.CreatedAt, &post.Username, &post.LikeCount); err != nil {
 			return nil, err
 		}
 
@@ -192,7 +198,8 @@ func GetPostByID(
 	err := store.DB.QueryRow(
 		ctx,
 		`
-		SELECT p.id, p.user_id, p.content, p.tags, p.created_at, u.username
+		SELECT p.id, p.user_id, p.content, p.tags, p.created_at, u.username,
+			(SELECT COUNT(*) FROM post_likes pl WHERE pl.post_id = p.id) AS like_count
 		FROM posts p
 		JOIN users u ON u.id = p.user_id
 		WHERE p.id = $1
@@ -205,6 +212,7 @@ func GetPostByID(
 		&post.Tags,
 		&post.CreatedAt,
 		&post.Username,
+		&post.LikeCount,
 	)
 
 	if err != nil {
@@ -216,4 +224,161 @@ func GetPostByID(
 	}
 
 	return post, nil
+}
+
+var ErrPostAlreadyLiked = errors.New("repository: post already liked")
+
+func LikePost(
+	ctx context.Context,
+	postID int64,
+	userID int64,
+) error {
+	var postIsExists bool
+
+	err := store.DB.QueryRow(
+		ctx,
+		`
+		SELECT EXISTS (
+			SELECT 1
+			FROM posts
+			WHERE id = $1
+		);
+		`,
+		postID,
+	).Scan(
+		&postIsExists,
+	)
+
+	if err != nil {
+		return err
+	}
+
+	if !postIsExists {
+		return ErrPostNotFound
+	}
+
+	_, err = store.DB.Exec(
+		ctx,
+		`
+		INSERT INTO post_likes (
+			post_id, user_id
+		)
+		VALUES ($1,$2)
+		`,
+		postID,
+		userID,
+	)
+
+	if err != nil {
+		if store.IsUniqueErr(err) {
+			return ErrPostAlreadyLiked
+		}
+
+		return err
+	}
+
+	return nil
+}
+
+// ErrPostNotLiked is returned by UnlikePost when the user has not
+// liked the post, so a repeated unlike is reported instead of
+// silently succeeding.
+var ErrPostNotLiked = errors.New("repository: post not liked")
+
+// UnlikePost removes the given user's like from the given post. The
+// post's existence is checked first so an unknown post answers
+// ErrPostNotFound, while a like that was never stored answers
+// ErrPostNotLiked.
+func UnlikePost(
+	ctx context.Context,
+	postID int64,
+	userID int64,
+) error {
+	var postIsExists bool
+
+	err := store.DB.QueryRow(
+		ctx,
+		`
+		SELECT EXISTS (
+			SELECT 1
+			FROM posts
+			WHERE id = $1
+		);
+		`,
+		postID,
+	).Scan(
+		&postIsExists,
+	)
+
+	if err != nil {
+		return err
+	}
+
+	if !postIsExists {
+		return ErrPostNotFound
+	}
+
+	tag, err := store.DB.Exec(
+		ctx,
+		`
+		DELETE FROM post_likes
+		WHERE post_id = $1 AND user_id = $2
+		`,
+		postID,
+		userID,
+	)
+
+	if err != nil {
+		return err
+	}
+
+	if tag.RowsAffected() == 0 {
+		return ErrPostNotLiked
+	}
+
+	return nil
+}
+
+// StatusPostLike reports whether the given user has a stored like on
+// the given post. The post's existence and the like state are resolved
+// in one query; an unknown post answers ErrPostNotFound so callers can
+// distinguish it from a post that is simply not liked.
+func StatusPostLike(
+	ctx context.Context,
+	postID int64,
+	userID int64,
+) (bool, error) {
+	var postIsExists, postIsLiked bool
+
+	err := store.DB.QueryRow(
+		ctx,
+		`
+		SELECT
+			EXISTS (
+				SELECT 1
+				FROM posts
+				WHERE id = $1
+			),
+			EXISTS (
+				SELECT 1
+				FROM post_likes
+				WHERE post_id = $1 AND user_id = $2
+			);
+		`,
+		postID,
+		userID,
+	).Scan(
+		&postIsExists,
+		&postIsLiked,
+	)
+
+	if err != nil {
+		return false, fmt.Errorf("repository: check post like status: %w", err)
+	}
+
+	if !postIsExists {
+		return false, ErrPostNotFound
+	}
+
+	return postIsLiked, nil
 }

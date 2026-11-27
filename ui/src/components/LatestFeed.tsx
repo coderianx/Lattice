@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import LikeButton from './LikeButton'
 import PostRow from './PostRow'
 import { asString, callApi, parsePosts, type Post } from '../lib/api'
 import { clearTokens } from '../lib/auth'
@@ -103,6 +104,7 @@ export default function LatestFeed({ onGone }: LatestFeedProps) {
                 post={post}
                 authorName={profiles[post.username]?.name ?? ''}
                 authorAvatarUrl={profiles[post.username]?.avatarUrl ?? ''}
+                footer={<LikeButton postId={post.id} initialCount={post.like_count} onGone={onGone} />}
               />
             </li>
           ))}

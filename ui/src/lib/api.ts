@@ -175,6 +175,10 @@ export function asNumber(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : 0
 }
 
+export function asBoolean(value: unknown): boolean {
+  return typeof value === 'boolean' ? value : false
+}
+
 export function asStringArray(value: unknown): string[] {
   return Array.isArray(value)
     ? value.filter((item): item is string => typeof item === 'string')
@@ -188,6 +192,7 @@ export type Post = {
   content: string
   tags: string[]
   created_at: string
+  like_count: number
 }
 
 // parsePosts extracts the "posts" array from a list response, skipping
@@ -205,6 +210,7 @@ export function parsePosts(data: Record<string, unknown> | null): Post[] {
       content: asString(item.content),
       tags: asStringArray(item.tags),
       created_at: asString(item.created_at),
+      like_count: asNumber(item.like_count),
     }),
   )
 }

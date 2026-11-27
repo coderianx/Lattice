@@ -10,17 +10,22 @@ type PostRowProps = {
   authorAvatarUrl: string
   variant?: 'feed' | 'compact'
   action?: ReactNode
+  footer?: ReactNode
 }
 
-// PostRow is the Twitter-style feed row shared by "Your posts" and the
-// compact "Latest" sidebar. The whole row links to the post page and
-// long content is clamped instead of stretching the card.
+// PostRow is the Twitter-style feed row shared by the "Latest" feed and
+// the compact "Your posts" sidebar. The content links to the post page,
+// long content is clamped instead of stretching the card, and an optional
+// footer row (feed variant only) carries post actions -- indented to
+// line up with the content column and rendered outside the link so its
+// buttons stay independently clickable.
 export default function PostRow({
   post,
   authorName,
   authorAvatarUrl,
   variant = 'feed',
   action,
+  footer,
 }: PostRowProps) {
   const displayName = authorName !== '' ? authorName : post.username
   const compact = variant === 'compact'
@@ -86,6 +91,10 @@ export default function PostRow({
           </span>
         )}
       </Link>
+
+      {footer !== undefined && !compact ? (
+        <div className="flex pb-3 pl-[4.25rem] pr-4">{footer}</div>
+      ) : null}
 
       {hasAction ? <div className="absolute right-1 top-2">{action}</div> : null}
     </div>

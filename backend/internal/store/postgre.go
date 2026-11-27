@@ -96,5 +96,23 @@ func CreateTables() error {
 		return fmt.Errorf("store: create 'posts' table error: %w", err)
 	}
 
+	_, err = DB.Exec(
+		context.Background(),
+		`
+		CREATE TABLE IF NOT EXISTS post_likes (
+			id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+			post_id BIGINT NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+			user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+			UNIQUE(user_id, post_id)
+		);
+		`,
+	)
+
+	if err != nil {
+		return fmt.Errorf("store: create 'post_likes' table error: %w", err)
+	}
+
 	return nil
 }

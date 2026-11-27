@@ -26,3 +26,15 @@ export function formatFullDate(iso: string): string {
 
   return `${time} · ${day}`
 }
+
+// formatJoinedLabel renders a profile's "Joined …" line: the month and
+// year only, or null when the timestamp is missing or unparsable.
+export function formatJoinedLabel(createdAt: string | null): string | null {
+  if (createdAt === null) return null
+
+  const date = new Date(createdAt)
+
+  if (Number.isNaN(date.getTime())) return null
+
+  return date.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
+}

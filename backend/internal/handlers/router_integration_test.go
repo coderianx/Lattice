@@ -645,3 +645,424 @@ func TestGetPostByIdFlow(t *testing.T) {
 	rec = doJSON(t, http.MethodGet, fmt.Sprintf("/api/v1/posts/%d", postID), "", nil)
 	require.Equal(t, 401, rec.Code)
 }
+
+// TestPostLikesFlow covers the like endpoints through the real router:
+// liking a post, the like status, the duplicate-like conflict, unliking,
+// the not-liked conflict, the like_count carried on the post, and the
+// unknown-post answer shared by all three endpoints.
+func TestPostLikesFlow(t *testing.T) {
+	requireDatabase(t)
+
+	password := "correct horse battery staple"
+
+	owner := fmt.Sprintf("it_%d", time.Now().UnixNano())
+	stranger := fmt.Sprintf("it_%d", time.Now().UnixNano()+1)
+
+	t.Cleanup(func() {
+		for _, username := range []string{owner, stranger} {
+			_, _ = store.DB.Exec(
+				context.Background(),
+				"DELETE FROM users WHERE username = $1",
+				username,
+			)
+		}
+	})
+
+	registerUser(t, owner, password)
+	registerUser(t, stranger, password)
+
+	ownerToken := login(t, owner, password)
+	strangerToken := login(t, stranger, password)
+
+	ownerUser, err := repository.GetUserWithUsername(context.Background(), owner)
+	require.NoError(t, err)
+
+	var postID int64
+
+	err = store.DB.QueryRow(
+		context.Background(),
+		`
+		INSERT INTO posts(user_id,content,tags)
+		VALUES ($1,$2,$3)
+		RETURNING id
+		`,
+		ownerUser.UserID,
+		"likes flow post",
+		[]string{"go"},
+	).Scan(&postID)
+	require.NoError(t, err)
+
+	// Without a token the middleware answers before the handler runs.
+	rec := doJSON(t, http.MethodPost, fmt.Sprintf("/api/v1/posts/%d/like", postID), "", nil)
+	require.Equal(t, 401, rec.Code)
+
+	// The stranger likes the owner's post.
+	rec = doJSON(t, http.MethodPost, fmt.Sprintf("/api/v1/posts/%d/like", postID), strangerToken, nil)
+	require.Equal(t, 200, rec.Code)
+
+	var liked map[string]any
+
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &liked))
+	assert.Equal(t, map[string]any{"message": "post_liked"}, liked)
+
+	// The status endpoint reports the stored like.
+	rec = doJSON(t, http.MethodGet, fmt.Sprintf("/api/v1/posts/%d/like", postID), strangerToken, nil)
+	require.Equal(t, 200, rec.Code)
+
+	var status map[string]any
+
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &status))
+	assert.Equal(t, map[string]any{"liked": true}, status)
+
+	// The like is visible as the post's like_count.
+	rec = doJSON(t, http.MethodGet, fmt.Sprintf("/api/v1/posts/%d", postID), ownerToken, nil)
+	require.Equal(t, 200, rec.Code)
+
+	var postBody map[string]any
+
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &postBody))
+	assert.Equal(t, float64(1), postBody["like_count"])
+
+	// A second like of the same post conflicts.
+	rec = doJSON(t, http.MethodPost, fmt.Sprintf("/api/v1/posts/%d/like", postID), strangerToken, nil)
+	require.Equal(t, 409, rec.Code)
+
+	var duplicate map[string]any
+
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &duplicate))
+	assert.Equal(t, map[string]any{"error": "post_already_liked"}, duplicate)
+
+	// The stranger takes the like back.
+	rec = doJSON(t, http.MethodDelete, fmt.Sprintf("/api/v1/posts/%d/like", postID), strangerToken, nil)
+	require.Equal(t, 200, rec.Code)
+
+	var unliked map[string]any
+
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &unliked))
+	assert.Equal(t, map[string]any{"message": "post_unliked"}, unliked)
+
+	// The status reflects the removal, and so does the post.
+	rec = doJSON(t, http.MethodGet, fmt.Sprintf("/api/v1/posts/%d/like", postID), strangerToken, nil)
+	require.Equal(t, 200, rec.Code)
+
+	var afterUnlike map[string]any
+
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &afterUnlike))
+	assert.Equal(t, map[string]any{"liked": false}, afterUnlike)
+
+	rec = doJSON(t, http.MethodGet, fmt.Sprintf("/api/v1/posts/%d", postID), ownerToken, nil)
+	require.Equal(t, 200, rec.Code)
+
+	var afterUnlikePost map[string]any
+
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &afterUnlikePost))
+	assert.Equal(t, float64(0), afterUnlikePost["like_count"])
+
+	// Removing a like that was never stored conflicts.
+	rec = doJSON(t, http.MethodDelete, fmt.Sprintf("/api/v1/posts/%d/like", postID), strangerToken, nil)
+	require.Equal(t, 409, rec.Code)
+
+	var notLiked map[string]any
+
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &notLiked))
+	assert.Equal(t, map[string]any{"error": "post_not_liked"}, notLiked)
+
+	// An unknown post answers post_not_found on every like endpoint.
+	rec = doJSON(t, http.MethodPost, "/api/v1/posts/999999999/like", strangerToken, nil)
+	require.Equal(t, 404, rec.Code)
+
+	var unknownPost map[string]any
+
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &unknownPost))
+	assert.Equal(t, map[string]any{"error": "post_not_found"}, unknownPost)
+
+	rec = doJSON(t, http.MethodGet, "/api/v1/posts/999999999/like", strangerToken, nil)
+	require.Equal(t, 404, rec.Code)
+
+	rec = doJSON(t, http.MethodDelete, "/api/v1/posts/999999999/like", strangerToken, nil)
+	require.Equal(t, 404, rec.Code)
+
+	// Malformed ids never reach the database.
+	rec = doJSON(t, http.MethodPost, "/api/v1/posts/abc/like", strangerToken, nil)
+	require.Equal(t, 400, rec.Code)
+}
+
+// TestCommentsFlow walks the comment endpoints through the real router:
+// a root comment, a reply to it, a rejected reply-to-reply, a parent
+// from another post, the flat newest-first list, the post's
+// comment_count, deletion ownership, and the SET NULL promotion that
+// keeps a reply alive as a top-level comment after its parent is gone.
+func TestCommentsFlow(t *testing.T) {
+	requireDatabase(t)
+
+	password := "correct horse battery staple"
+
+	owner := fmt.Sprintf("it_%d", time.Now().UnixNano())
+	stranger := fmt.Sprintf("it_%d", time.Now().UnixNano()+1)
+
+	t.Cleanup(func() {
+		for _, username := range []string{owner, stranger} {
+			_, _ = store.DB.Exec(
+				context.Background(),
+				"DELETE FROM users WHERE username = $1",
+				username,
+			)
+		}
+	})
+
+	registerUser(t, owner, password)
+	registerUser(t, stranger, password)
+
+	ownerToken := login(t, owner, password)
+	strangerToken := login(t, stranger, password)
+
+	ownerUser, err := repository.GetUserWithUsername(context.Background(), owner)
+	require.NoError(t, err)
+
+	insertPost := func() int64 {
+		var postID int64
+
+		err := store.DB.QueryRow(
+			context.Background(),
+			`
+			INSERT INTO posts(user_id,content,tags)
+			VALUES ($1,$2,$3)
+			RETURNING id
+			`,
+			ownerUser.UserID,
+			"comment flow post",
+			[]string{"go"},
+		).Scan(&postID)
+
+		require.NoError(t, err)
+
+		return postID
+	}
+
+	postID := insertPost()
+	otherPostID := insertPost()
+
+	// Without a token the middleware answers before the handler runs.
+	rec := doJSON(t, http.MethodPost, fmt.Sprintf("/api/v1/posts/%d/comments", postID), "", map[string]any{
+		"content": "first comment",
+	})
+	require.Equal(t, 401, rec.Code)
+
+	// The stranger leaves a root comment.
+	rec = doJSON(t, http.MethodPost, fmt.Sprintf("/api/v1/posts/%d/comments", postID), strangerToken, map[string]any{
+		"content": "first comment",
+	})
+	require.Equal(t, 201, rec.Code)
+
+	var rootCommentID int64
+
+	err = store.DB.QueryRow(
+		context.Background(),
+		"SELECT id FROM comments WHERE post_id = $1 AND parent_comment_id IS NULL AND content = $2",
+		postID,
+		"first comment",
+	).Scan(&rootCommentID)
+	require.NoError(t, err)
+
+	// The post owner replies to the root comment.
+	rec = doJSON(t, http.MethodPost, fmt.Sprintf("/api/v1/posts/%d/comments", postID), ownerToken, map[string]any{
+		"content":           "reply to first",
+		"parent_comment_id": rootCommentID,
+	})
+	require.Equal(t, 201, rec.Code)
+
+	var replyCommentID int64
+
+	err = store.DB.QueryRow(
+		context.Background(),
+		"SELECT id FROM comments WHERE post_id = $1 AND parent_comment_id = $2",
+		postID,
+		rootCommentID,
+	).Scan(&replyCommentID)
+	require.NoError(t, err)
+
+	// A reply to the reply is rejected: one level is the maximum.
+	rec = doJSON(t, http.MethodPost, fmt.Sprintf("/api/v1/posts/%d/comments", postID), strangerToken, map[string]any{
+		"content":           "reply to reply",
+		"parent_comment_id": replyCommentID,
+	})
+	require.Equal(t, 400, rec.Code)
+
+	var nested map[string]any
+
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &nested))
+	assert.Equal(t, map[string]any{"error": "invalid_parent_comment_id"}, nested)
+
+	// A parent from another post is invalid on this post.
+	rec = doJSON(t, http.MethodPost, fmt.Sprintf("/api/v1/posts/%d/comments", otherPostID), strangerToken, map[string]any{
+		"content":           "wrong post parent",
+		"parent_comment_id": rootCommentID,
+	})
+	require.Equal(t, 400, rec.Code)
+
+	// An unknown post answers post_not_found.
+	rec = doJSON(t, http.MethodPost, "/api/v1/posts/999999999/comments", strangerToken, map[string]any{
+		"content": "hello",
+	})
+	require.Equal(t, 404, rec.Code)
+
+	var unknownPost map[string]any
+
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &unknownPost))
+	assert.Equal(t, map[string]any{"error": "post_not_found"}, unknownPost)
+
+	// Empty content is rejected before the database.
+	rec = doJSON(t, http.MethodPost, fmt.Sprintf("/api/v1/posts/%d/comments", postID), strangerToken, map[string]any{
+		"content": "   ",
+	})
+	require.Equal(t, 400, rec.Code)
+
+	// Malformed ids never reach the database.
+	rec = doJSON(t, http.MethodPost, "/api/v1/posts/abc/comments", strangerToken, map[string]any{
+		"content": "hello",
+	})
+	require.Equal(t, 400, rec.Code)
+
+	// The list is flat and newest first; the reply carries its parent.
+	rec = doJSON(t, http.MethodGet, fmt.Sprintf("/api/v1/posts/%d/comments", postID), strangerToken, nil)
+	require.Equal(t, 200, rec.Code)
+
+	var body map[string]any
+
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+
+	rawComments, ok := body["comments"].([]any)
+	require.True(t, ok)
+	require.Len(t, rawComments, 2)
+
+	first, ok := rawComments[0].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, float64(replyCommentID), first["id"])
+	assert.Equal(t, "reply to first", first["content"])
+	assert.Equal(t, float64(rootCommentID), first["parent_comment_id"])
+	assert.Equal(t, owner, first["username"])
+
+	second, ok := rawComments[1].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, float64(rootCommentID), second["id"])
+	assert.Equal(t, "first comment", second["content"])
+	assert.Nil(t, second["parent_comment_id"])
+	assert.Equal(t, stranger, second["username"])
+
+	// limit=1 returns only the newest comment.
+	rec = doJSON(t, http.MethodGet, fmt.Sprintf("/api/v1/posts/%d/comments?limit=1", postID), strangerToken, nil)
+	require.Equal(t, 200, rec.Code)
+
+	var limited map[string]any
+
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &limited))
+
+	limitedComments, ok := limited["comments"].([]any)
+	require.True(t, ok)
+	require.Len(t, limitedComments, 1)
+
+	limitedFirst, ok := limitedComments[0].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "reply to first", limitedFirst["content"])
+
+	// The post carries the number of its comments.
+	rec = doJSON(t, http.MethodGet, fmt.Sprintf("/api/v1/posts/%d", postID), ownerToken, nil)
+	require.Equal(t, 200, rec.Code)
+
+	var postBody map[string]any
+
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &postBody))
+	assert.Equal(t, float64(2), postBody["comment_count"])
+
+	// Deleting someone else's comment answers the same 404 as unknown.
+	rec = doJSON(t, http.MethodDelete, fmt.Sprintf("/api/v1/posts/%d/comments/%d", postID, rootCommentID), ownerToken, nil)
+	require.Equal(t, 404, rec.Code)
+
+	var notYours map[string]any
+
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &notYours))
+	assert.Equal(t, map[string]any{"error": "comment_not_found"}, notYours)
+
+	// The stranger deletes their own root comment; the owner's reply
+	// survives and is promoted to a top-level comment.
+	rec = doJSON(t, http.MethodDelete, fmt.Sprintf("/api/v1/posts/%d/comments/%d", postID, rootCommentID), strangerToken, nil)
+	require.Equal(t, 200, rec.Code)
+
+	var deleted map[string]any
+
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &deleted))
+	assert.Equal(t, map[string]any{"message": "comment_deleted"}, deleted)
+
+	rec = doJSON(t, http.MethodGet, fmt.Sprintf("/api/v1/posts/%d/comments", postID), ownerToken, nil)
+	require.Equal(t, 200, rec.Code)
+
+	var afterDelete map[string]any
+
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &afterDelete))
+
+	afterComments, ok := afterDelete["comments"].([]any)
+	require.True(t, ok)
+	require.Len(t, afterComments, 1)
+
+	promoted, ok := afterComments[0].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "reply to first", promoted["content"])
+	assert.Nil(t, promoted["parent_comment_id"])
+
+	// The promotion also shows in the post's comment_count.
+	rec = doJSON(t, http.MethodGet, fmt.Sprintf("/api/v1/posts/%d", postID), ownerToken, nil)
+	require.Equal(t, 200, rec.Code)
+
+	var promotedPostBody map[string]any
+
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &promotedPostBody))
+	assert.Equal(t, float64(1), promotedPostBody["comment_count"])
+
+	// A replayed delete finds nothing.
+	rec = doJSON(t, http.MethodDelete, fmt.Sprintf("/api/v1/posts/%d/comments/%d", postID, rootCommentID), strangerToken, nil)
+	require.Equal(t, 404, rec.Code)
+
+	// Malformed comment ids never reach the database.
+	rec = doJSON(t, http.MethodDelete, fmt.Sprintf("/api/v1/posts/%d/comments/abc", postID), strangerToken, nil)
+	require.Equal(t, 400, rec.Code)
+
+	// The other post's comment list is empty, not null.
+	rec = doJSON(t, http.MethodGet, fmt.Sprintf("/api/v1/posts/%d/comments", otherPostID), strangerToken, nil)
+	require.Equal(t, 200, rec.Code)
+
+	var emptyBody map[string]any
+
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &emptyBody))
+
+	emptyComments, ok := emptyBody["comments"].([]any)
+	require.True(t, ok)
+	assert.Empty(t, emptyComments)
+
+	// Deleting the post takes its comments along (ON DELETE CASCADE): no
+	// orphaned rows stay behind and the comment list answers
+	// post_not_found afterwards.
+	rec = doJSON(t, http.MethodDelete, fmt.Sprintf("/api/v1/posts/%d", postID), ownerToken, nil)
+	require.Equal(t, 200, rec.Code)
+
+	var remaining int
+
+	err = store.DB.QueryRow(
+		context.Background(),
+		"SELECT COUNT(*) FROM comments WHERE post_id = $1",
+		postID,
+	).Scan(&remaining)
+	require.NoError(t, err)
+	assert.Equal(t, 0, remaining)
+
+	rec = doJSON(t, http.MethodGet, fmt.Sprintf("/api/v1/posts/%d/comments", postID), ownerToken, nil)
+	require.Equal(t, 404, rec.Code)
+
+	var gone map[string]any
+
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &gone))
+	assert.Equal(t, map[string]any{"error": "post_not_found"}, gone)
+
+	// Without a token the list is unreachable.
+	rec = doJSON(t, http.MethodGet, fmt.Sprintf("/api/v1/posts/%d/comments", postID), "", nil)
+	require.Equal(t, 401, rec.Code)
+}

@@ -37,13 +37,22 @@ const TrashIcon = (
 
 type PostMenuProps = {
   onDelete: () => void
+  // The trigger announcement and the item wording keep the menu
+  // reusable beyond posts -- a comment row passes its own labels.
+  // Omitted, they fall back to the original post wording.
+  actionsLabel?: string
+  deleteLabel?: string
 }
 
 // PostMenu is a small dropdown in the shadcn context-menu idiom: a ghost
 // kebab trigger opens a menu with a single destructive action, and the
 // delete needs a second confirmation click so a stray tap never removes
-// a post. Escape and outside clicks close it.
-export default function PostMenu({ onDelete }: PostMenuProps) {
+// content. Escape and outside clicks close it.
+export default function PostMenu({
+  onDelete,
+  actionsLabel = 'Post actions',
+  deleteLabel = 'Delete post',
+}: PostMenuProps) {
   const [open, setOpen] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -101,7 +110,7 @@ export default function PostMenu({ onDelete }: PostMenuProps) {
       <button
         ref={triggerRef}
         type="button"
-        aria-label="Post actions"
+        aria-label={actionsLabel}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((current) => !current)}
@@ -113,7 +122,7 @@ export default function PostMenu({ onDelete }: PostMenuProps) {
       {open ? (
         <div
           role="menu"
-          aria-label="Post actions"
+          aria-label={actionsLabel}
           className="absolute right-0 top-9 z-20 w-44 rounded-lg border border-border bg-surface p-1 shadow-lg shadow-black/30"
         >
           <button
@@ -124,7 +133,7 @@ export default function PostMenu({ onDelete }: PostMenuProps) {
             className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-destructive outline-none transition-colors duration-150 hover:bg-destructive/10 focus-visible:bg-destructive/10"
           >
             {TrashIcon}
-            {confirming ? 'Confirm delete' : 'Delete post'}
+            {confirming ? 'Confirm delete' : deleteLabel}
           </button>
         </div>
       ) : null}

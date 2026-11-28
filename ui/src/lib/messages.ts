@@ -14,6 +14,8 @@ export function messageFor(errorCode: string | null): string {
       return 'Posts are 1 to 1000 characters.'
     case 'invalid_tag':
       return 'Up to 10 tags, each up to 32 characters.'
+    case 'invalid_parent_comment_id':
+      return 'The comment you are replying to is no longer available.'
     default:
       return 'Something went wrong. Please try again.'
   }

@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link, Navigate, useParams } from 'react-router-dom'
 import Avatar from './Avatar'
+import CommentsSection from './CommentsSection'
 import LikeButton from './LikeButton'
 import { asNumber, asString, asStringArray, callApi, type Post } from '../lib/api'
 import { clearTokens } from '../lib/auth'
@@ -56,6 +57,11 @@ export default function PostDetailView() {
   const [author, setAuthor] = useState<Author>(emptyAuthor)
   const [state, setState] = useState<'loading' | 'ready' | 'error' | 'missing' | 'gone'>('loading')
 
+  // A stable identity for the comment section's load effect: an inline
+  // arrow here would re-run the whole comments fetch on every state
+  // change of this view.
+  const handleGone = useCallback(() => setState('gone'), [])
+
   useEffect(() => {
     void (async () => {
       const response = await callApi(`/api/v1/posts/${id}`, { auth: true })
@@ -71,6 +77,7 @@ export default function PostDetailView() {
           tags: asStringArray(data.tags),
           created_at: asString(data.created_at),
           like_count: asNumber(data.like_count),
+          comment_count: asNumber(data.comment_count),
         })
         setAuthor(emptyAuthor)
         setState('ready')
@@ -206,10 +213,12 @@ export default function PostDetailView() {
             postId={post.id}
             initialCount={post.like_count}
             size="md"
-            onGone={() => setState('gone')}
+            onGone={handleGone}
           />
         </footer>
       </article>
+
+      <CommentsSection postId={post.id} onGone={handleGone} />
     </div>
   )
 }

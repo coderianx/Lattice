@@ -90,6 +90,10 @@ type Post struct {
 	// queries carry it along as a subquery column instead of a separate
 	// lookup, so listing posts costs no extra round trips.
 	LikeCount int64
+	// CommentCount is the number of comments the post has received,
+	// replies included. Like LikeCount it is carried as a subquery
+	// column so listing posts costs no extra round trips.
+	CommentCount int64
 }
 
 // ListPostsByUserID returns the posts of the given user, newest first,
@@ -105,7 +109,8 @@ func ListPostsByUserID(
 		ctx,
 		`
 		SELECT p.id, p.user_id, p.content, p.tags, p.created_at, u.username,
-			(SELECT COUNT(*) FROM post_likes pl WHERE pl.post_id = p.id) AS like_count
+			(SELECT COUNT(*) FROM post_likes pl WHERE pl.post_id = p.id) AS like_count,
+			(SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comment_count
 		FROM posts p
 		JOIN users u ON u.id = p.user_id
 		WHERE p.user_id = $1
@@ -128,7 +133,7 @@ func ListPostsByUserID(
 	for rows.Next() {
 		var post Post
 
-		if err := rows.Scan(&post.PostID, &post.UserID, &post.Content, &post.Tags, &post.CreatedAt, &post.Username, &post.LikeCount); err != nil {
+		if err := rows.Scan(&post.PostID, &post.UserID, &post.Content, &post.Tags, &post.CreatedAt, &post.Username, &post.LikeCount, &post.CommentCount); err != nil {
 			return nil, err
 		}
 
@@ -153,7 +158,8 @@ func ListLatestPosts(
 		ctx,
 		`
 		SELECT p.id, p.user_id, p.content, p.tags, p.created_at, u.username,
-			(SELECT COUNT(*) FROM post_likes pl WHERE pl.post_id = p.id) AS like_count
+			(SELECT COUNT(*) FROM post_likes pl WHERE pl.post_id = p.id) AS like_count,
+			(SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comment_count
 		FROM posts p
 		JOIN users u ON u.id = p.user_id
 		ORDER BY p.created_at DESC, p.id DESC
@@ -173,7 +179,7 @@ func ListLatestPosts(
 	for rows.Next() {
 		var post Post
 
-		if err := rows.Scan(&post.PostID, &post.UserID, &post.Content, &post.Tags, &post.CreatedAt, &post.Username, &post.LikeCount); err != nil {
+		if err := rows.Scan(&post.PostID, &post.UserID, &post.Content, &post.Tags, &post.CreatedAt, &post.Username, &post.LikeCount, &post.CommentCount); err != nil {
 			return nil, err
 		}
 
@@ -199,7 +205,8 @@ func GetPostByID(
 		ctx,
 		`
 		SELECT p.id, p.user_id, p.content, p.tags, p.created_at, u.username,
-			(SELECT COUNT(*) FROM post_likes pl WHERE pl.post_id = p.id) AS like_count
+			(SELECT COUNT(*) FROM post_likes pl WHERE pl.post_id = p.id) AS like_count,
+			(SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comment_count
 		FROM posts p
 		JOIN users u ON u.id = p.user_id
 		WHERE p.id = $1
@@ -213,6 +220,7 @@ func GetPostByID(
 		&post.CreatedAt,
 		&post.Username,
 		&post.LikeCount,
+		&post.CommentCount,
 	)
 
 	if err != nil {
@@ -226,8 +234,16 @@ func GetPostByID(
 	return post, nil
 }
 
+// ErrPostAlreadyLiked is returned by LikePost when the user already has a
+// stored like on the post, so a repeated like is reported instead of
+// silently succeeding.
 var ErrPostAlreadyLiked = errors.New("repository: post already liked")
 
+// LikePost stores the given user's like on the given post. It answers
+// ErrPostNotFound when the post does not exist and ErrPostAlreadyLiked
+// when the like is already stored; the existence check runs first so an
+// unknown post is never mistaken for a duplicate like, mirroring how
+// UnlikePost separates its two errors.
 func LikePost(
 	ctx context.Context,
 	postID int64,

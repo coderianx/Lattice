@@ -208,13 +208,14 @@ func ListMyPostsHandler(
 
 	for _, post := range posts {
 		items = append(items, map[string]any{
-			"id":         post.PostID,
-			"user_id":    post.UserID,
-			"username":   post.Username,
-			"content":    post.Content,
-			"tags":       post.Tags,
-			"created_at": post.CreatedAt,
-			"like_count": post.LikeCount,
+			"id":            post.PostID,
+			"user_id":       post.UserID,
+			"username":      post.Username,
+			"content":       post.Content,
+			"tags":          post.Tags,
+			"created_at":    post.CreatedAt,
+			"like_count":    post.LikeCount,
+			"comment_count": post.CommentCount,
 		})
 	}
 
@@ -300,13 +301,14 @@ func LatestPostsHandler(
 
 	for _, post := range posts {
 		items = append(items, map[string]any{
-			"id":         post.PostID,
-			"user_id":    post.UserID,
-			"username":   post.Username,
-			"content":    post.Content,
-			"tags":       post.Tags,
-			"created_at": post.CreatedAt,
-			"like_count": post.LikeCount,
+			"id":            post.PostID,
+			"user_id":       post.UserID,
+			"username":      post.Username,
+			"content":       post.Content,
+			"tags":          post.Tags,
+			"created_at":    post.CreatedAt,
+			"like_count":    post.LikeCount,
+			"comment_count": post.CommentCount,
 		})
 	}
 
@@ -412,13 +414,14 @@ func ListPostsByUsernameHandler(
 
 	for _, post := range posts {
 		items = append(items, map[string]any{
-			"id":         post.PostID,
-			"user_id":    post.UserID,
-			"username":   post.Username,
-			"content":    post.Content,
-			"tags":       post.Tags,
-			"created_at": post.CreatedAt,
-			"like_count": post.LikeCount,
+			"id":            post.PostID,
+			"user_id":       post.UserID,
+			"username":      post.Username,
+			"content":       post.Content,
+			"tags":          post.Tags,
+			"created_at":    post.CreatedAt,
+			"like_count":    post.LikeCount,
+			"comment_count": post.CommentCount,
 		})
 	}
 
@@ -493,13 +496,14 @@ func GetPostByIdHandler(
 	w.WriteHeader(http.StatusOK)
 
 	json.NewEncoder(w).Encode(map[string]any{
-		"id":         post.PostID,
-		"user_id":    post.UserID,
-		"username":   post.Username,
-		"content":    post.Content,
-		"tags":       post.Tags,
-		"created_at": post.CreatedAt,
-		"like_count": post.LikeCount,
+		"id":            post.PostID,
+		"user_id":       post.UserID,
+		"username":      post.Username,
+		"content":       post.Content,
+		"tags":          post.Tags,
+		"created_at":    post.CreatedAt,
+		"like_count":    post.LikeCount,
+		"comment_count": post.CommentCount,
 	})
 }
 

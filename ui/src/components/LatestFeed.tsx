@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import LikeButton from './LikeButton'
 import PostRow from './PostRow'
 import { asString, callApi, parsePosts, type Post } from '../lib/api'
@@ -11,6 +12,40 @@ type AuthorInfo = {
 
 type LatestFeedProps = {
   onGone: () => void
+}
+
+const BubbleIcon = (
+  <svg
+    xmlns="http://www.w3.org/2000/svg"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className="h-[18px] w-[18px]"
+    aria-hidden="true"
+  >
+    <path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" />
+  </svg>
+)
+
+// CommentLink is the feed's comment affordance: a speech bubble with
+// the live count that navigates to the post's thread, mirroring how
+// Twitter's reply icon opens the post page instead of acting inline.
+function CommentLink({ postId, count }: { postId: number; count: number }) {
+  const label = count > 0 ? `Comments, ${count} ${count === 1 ? 'comment' : 'comments'}` : 'Comments'
+
+  return (
+    <Link
+      to={`/dashboard/posts/${postId}`}
+      aria-label={label}
+      className="flex items-center gap-1.5 rounded-full px-2.5 py-1.5 font-medium text-muted-foreground outline-none transition-colors duration-150 hover:bg-secondary/10 hover:text-secondary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface active:scale-95"
+    >
+      {BubbleIcon}
+      {count > 0 ? <span className="text-xs">{count}</span> : null}
+    </Link>
+  )
 }
 
 // LatestFeed is the narrow sidebar card with the newest posts from
@@ -104,7 +139,12 @@ export default function LatestFeed({ onGone }: LatestFeedProps) {
                 post={post}
                 authorName={profiles[post.username]?.name ?? ''}
                 authorAvatarUrl={profiles[post.username]?.avatarUrl ?? ''}
-                footer={<LikeButton postId={post.id} initialCount={post.like_count} onGone={onGone} />}
+                footer={
+                  <div className="flex items-center gap-1">
+                    <CommentLink postId={post.id} count={post.comment_count} />
+                    <LikeButton postId={post.id} initialCount={post.like_count} onGone={onGone} />
+                  </div>
+                }
               />
             </li>
           ))}

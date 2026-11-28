@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/coderianx/Lattice/backend/internal/handlers/auth"
+	"github.com/coderianx/Lattice/backend/internal/handlers/comments"
 	"github.com/coderianx/Lattice/backend/internal/handlers/posts"
 	"github.com/coderianx/Lattice/backend/internal/handlers/users"
 	"github.com/coderianx/Lattice/backend/internal/middlewares"
@@ -60,6 +61,11 @@ func APIRouter(spa http.Handler) *chi.Mux {
 			r.Get("/{id}/like", posts.StatusPostLikeHandler)
 			r.Delete("/{id}/like", posts.UnlikePostHandler)
 			r.Delete("/{id}", posts.DeletePostHandler)
+
+			// comment endpoints (nested under posts, auth-protected)
+			r.Post("/{id}/comments", comments.CreateNewCommentHandler)
+			r.Get("/{id}/comments", comments.ListPostCommentsHandler)
+			r.Delete("/{id}/comments/{comment_id}", comments.DeleteCommentHandler)
 		})
 	})
 

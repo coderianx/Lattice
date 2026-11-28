@@ -39,8 +39,9 @@ func ConnectDatabase() error {
 	return nil
 }
 
-// CreateTables creates the users, refresh_tokens and posts tables when
-// they do not exist yet. It must run after ConnectDatabase.
+// CreateTables creates the users, refresh_tokens, posts, post_likes and
+// comments tables when they do not exist yet. It must run after
+// ConnectDatabase.
 func CreateTables() error {
 
 	_, err := DB.Exec(
@@ -112,6 +113,41 @@ func CreateTables() error {
 
 	if err != nil {
 		return fmt.Errorf("store: create 'post_likes' table error: %w", err)
+	}
+
+	// parent_comment_id uses ON DELETE SET NULL on purpose: deleting a
+	// comment must not destroy other users' replies, so they survive as
+	// top-level comments instead -- the closest simple match to how
+	// Twitter keeps replies of a deleted reply.
+	_, err = DB.Exec(
+		context.Background(),
+		`
+		CREATE TABLE IF NOT EXISTS comments(
+			id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+			post_id BIGINT NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+			user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			parent_comment_id BIGINT REFERENCES comments(id) ON DELETE SET NULL,
+			content TEXT NOT NULL,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+		);
+		`,
+	)
+
+	if err != nil {
+		return fmt.Errorf("store: create 'comments' table error: %w", err)
+	}
+
+	// The comment list of a post is its most common read, so the post
+	// scope gets an index of its own.
+	_, err = DB.Exec(
+		context.Background(),
+		`
+		CREATE INDEX IF NOT EXISTS idx_comments_post_id ON comments(post_id);
+		`,
+	)
+
+	if err != nil {
+		return fmt.Errorf("store: create 'comments' post_id index error: %w", err)
 	}
 
 	return nil
